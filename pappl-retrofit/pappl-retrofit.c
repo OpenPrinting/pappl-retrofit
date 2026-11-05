@@ -345,6 +345,7 @@ prRegExMatchDevIDField(const char *device_id,     // I - Device ID to search in
 
     // Copy the value string
     strncpy(buf, value, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
 
     // Go through the value's comma-separated items and match the
     // regular expression
