@@ -4072,6 +4072,16 @@ _prSetupDriverList(pr_printer_app_global_data_t *global_data)
       free(drivers);
     drivers = (pappl_pr_driver_t *)calloc(num_drivers + PPD_MAX_PROD,
 					  sizeof(pappl_pr_driver_t));
+    if (!drivers)
+    {
+      papplLog(system, PAPPL_LOGLEVEL_ERROR,
+	       "Unable to allocate memory for the driver list (%d PPD files "
+	       "found).", num_drivers);
+      cupsArrayDelete(ppds);
+      global_data->num_drivers = 0;
+      global_data->drivers = NULL;
+      return;
+    }
     // Create list of PPD file paths
     if (ppd_paths)
       cupsArrayDelete(ppd_paths);
