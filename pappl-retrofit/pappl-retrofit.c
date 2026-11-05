@@ -1484,6 +1484,13 @@ _prDriverSetup(
     // Callback functions end general properties
     driver_data->extension =
       (pr_driver_extension_t *)calloc(1, sizeof(pr_driver_extension_t));
+    if (!driver_data->extension)
+    {
+      papplLog(system, PAPPL_LOGLEVEL_ERROR,
+	       "Unable to allocate memory for driver extension data.");
+      ppdClose(ppd);
+      return (false);
+    }
     extension = (pr_driver_extension_t *)driver_data->extension;
     extension->ppd                  = ppd;
     extension->ipp_name_lookup      = NULL;
