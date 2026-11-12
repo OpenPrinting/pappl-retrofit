@@ -1191,7 +1191,9 @@ _prCUPSDevID(pappl_device_t *device,
 
   // Query device ID via side channel
 
-  datalen = bufsize;
+  // The backend sends the ID without a terminating NUL (CUPS backends
+  // send strlen() bytes), so leave room for adding it
+  datalen = (int)bufsize - 1;
   if ((sc_status = _prSideChannelDoRequest(device_data->sidefd,
 					   _PR_SC_CMD_GET_DEVICE_ID,
 					   buffer, &datalen,
@@ -1200,9 +1202,11 @@ _prCUPSDevID(pappl_device_t *device,
   {
     papplDeviceError(device, "Side channel error status: %s",
 		     pr_cups_sc_status_str[sc_status]);
+    datalen = 0;
   }
   else if (datalen > 0)
   {
+    buffer[datalen] = '\0';
     papplLog(device_data->global_data->system, PAPPL_LOGLEVEL_DEBUG,
 	     "Device ID: %s", buffer);
   }
