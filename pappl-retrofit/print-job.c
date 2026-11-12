@@ -395,7 +395,8 @@ _prCreateJobData(pappl_job_t *job,
   ipp_t                 *attrs;         // IPP Attributes structure
   ipp_t		        *media_col,	// media-col IPP structure
                         *media_size;	// media-size IPP structure
-  ipp_attribute_t       *attr;
+  ipp_attribute_t       *attr,
+                        *def_attr;      // Printer default of vendor option
   int                   pcm;            // Print color mode: 0: mono,
                                         // 1: color (for presets)
   int                   pq;             // IPP Print quality value (for presets)
@@ -715,12 +716,16 @@ _prCreateJobData(pappl_job_t *job,
       param ++;
       papplLogJob(job, PAPPL_LOGLEVEL_DEBUG, "  Custom parameter: %s", param);
     }
+    // Use the job's value if it is a string or has the same syntax as
+    // the printer default (boolean options, integer custom parameters),
+    // otherwise fall back to the printer default
+    snprintf(buf, sizeof(buf), "%s-default", driver_data.vendor[i]);
+    def_attr = ippFindAttribute(driver_attrs, buf, IPP_TAG_ZERO);
     if ((attr = papplJobGetAttribute(job, driver_data.vendor[i])) == NULL ||
-	ippGetString(attr, 0, NULL) == NULL)
-    {
-      snprintf(buf, sizeof(buf), "%s-default", driver_data.vendor[i]);
-      attr = ippFindAttribute(driver_attrs, buf, IPP_TAG_ZERO);
-    }
+	(ippGetString(attr, 0, NULL) == NULL &&
+	 (def_attr == NULL ||
+	  ippGetValueTag(attr) != ippGetValueTag(def_attr))))
+      attr = def_attr;
 
     choicestr = NULL;
     if (attr)
