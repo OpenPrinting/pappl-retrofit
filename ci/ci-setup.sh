@@ -43,7 +43,6 @@
 # runners; it detects which automatically.
 set -eu
 
-PDFIO_VER=1.6.4
 LIBCUPSFILTERS_URL="${LIBCUPSFILTERS_URL:-https://github.com/OpenPrinting/libcupsfilters.git}"
 LIBCUPSFILTERS_REF="${LIBCUPSFILTERS_REF:-master}"
 LIBPPD_URL="${LIBPPD_URL:-https://github.com/OpenPrinting/libppd.git}"
@@ -128,6 +127,17 @@ cmd_cups() {
 }
 
 cmd_pdfio() {
+	# Read the minimum pdfio version from the libcupsfilters ref this leg will
+	# build against, instead of a hardcoded version here, so this never drifts
+	# out of sync with libcupsfilters' own dependency-versions file again.
+	deps_src="$(mktemp -d)"
+	git clone --depth 1 --branch "$LIBCUPSFILTERS_REF" "$LIBCUPSFILTERS_URL" "$deps_src"
+	# shellcheck disable=SC1091
+	. "$deps_src/dependency-versions"
+	PDFIO_VER="$PDFIO_MIN_VERSION"
+	rm -rf "$deps_src"
+	[ -n "$PDFIO_VER" ] || { echo "ci-setup: missing PDFIO_MIN_VERSION" >&2; exit 2; }
+
 	echo "ci-setup: building pdfio $PDFIO_VER"
 	src="$(mktemp -d)"
 	( cd "$src"
