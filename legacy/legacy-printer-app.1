@@ -105,6 +105,33 @@ Specify ipp: or ipps: printer/server.
 .TP 5
 -v DEVICE-URI
 Specify socket: or usb: device.
+.SH SERVER OPTIONS
+The following
+.I -o NAME=VALUE
+options are recognized by the
+.B server
+sub-command:
+.TP 5
+listen-hostname=HOSTNAME
+Specify the hostname or IP address to listen on.
+.TP 5
+log-file=PATH
+Specify the log file path, "syslog", or "-" for stderr.
+.TP 5
+log-level=LEVEL
+Specify the logging level ("fatal", "error", "warn", "info", or "debug").
+.TP 5
+server-hostname=HOSTNAME
+Specify the server hostname for DNS-SD and web URLs.
+.TP 5
+server-options=OPTIONS
+Specify a comma-separated list of server options ("none", "dnssd-host", "no-multi-queue", "raw-socket", "usb-printer", "no-web-interface", "web-log", "web-network", "web-remote", "web-security", "no-tls").
+.TP 5
+server-port=PORT
+Specify the TCP port number for the web interface and IPP server (default: auto-selected starting at 8000).
+.TP 5
+system-name=NAME
+Specify the system display name.
 .SH SEE ALSO
 https://github.com/OpenPrinting/pappl-retrofit
 .SH COPYRIGHT
