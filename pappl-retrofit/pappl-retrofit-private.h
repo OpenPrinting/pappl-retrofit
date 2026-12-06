@@ -36,6 +36,7 @@
 #include <limits.h>
 #include <poll.h>
 #include <regex.h>
+#include <signal.h>
 
 
 //
@@ -104,13 +105,14 @@ typedef struct pr_driver_extension_s	// Driver data extension
 typedef struct pr_backend_s
 {
   char		*name;			// Name of backend
-  int		pid,			// Process ID
-                status;			// Exit status
+  int		pid;			// Process ID
+  volatile sig_atomic_t status;		// Exit status
   int		pipe;			// Pipe from backend stdout
   int		count;			// Number of devices found
   char          buf[4096];              // Buffer to hold backend output
   size_t        bytes;                  // Bytes in the buffer
-  bool          done;                   // Sub-process finished?
+  volatile sig_atomic_t done,           // Sub-process finished?
+                        sigchld;        // SIGCHLD received?
 } pr_backend_t;
 
 // Global variables for this Printer Application.
