@@ -4836,7 +4836,8 @@ _prSystemCB(pappl_len_t    num_options,	// I - Number of options
       loglevel = PAPPL_LOGLEVEL_DEBUG;
     else
     {
-      fprintf(stderr, "ps-printer-app: Bad log-level value '%s'.\n", val);
+      fprintf(stderr, "%s: Bad log-level value '%s'.\n",
+	      global_data->config->system_package_name, val);
       return (NULL);
     }
   }
@@ -4886,7 +4887,8 @@ _prSystemCB(pappl_len_t    num_options,	// I - Number of options
   {
     if (!isdigit(*val & 255))
     {
-      fprintf(stderr, "ps-printer-app: Bad server-port value '%s'.\n", val);
+      fprintf(stderr, "%s: Bad server-port value '%s'.\n",
+	      global_data->config->system_package_name, val);
       return (NULL);
     }
     else
