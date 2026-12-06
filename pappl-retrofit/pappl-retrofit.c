@@ -37,6 +37,25 @@ prGetSystem(pr_printer_app_global_data_t *global_data)
 }
 
 
+static int
+_prCompareStrings(void *a,
+		  void *b,
+		  void *data)
+{
+  (void)data;
+  return (strcmp((const char *)a, (const char *)b));
+}
+
+
+static void
+_prFreeString(void *a,
+	      void *data)
+{
+  (void)data;
+  free(a);
+}
+
+
 //
 // 'prRetroFitPrinterApp()' - Run the driver-retro-fitting printer
 //                            application with a given configuration
@@ -48,11 +67,15 @@ prRetroFitPrinterApp(pr_printer_app_config_t *printer_app_config,
 		     char *argv[])       // I - Command-line arguments
 {
   int ret;
+  char *temp_ppd;
 
   // Blank global variable array with above config hooked in
   pr_printer_app_global_data_t global_data;
   memset(&global_data, 0, sizeof(global_data));
   global_data.config = printer_app_config;
+  pthread_mutex_init(&global_data.temp_ppd_mutex, NULL);
+  global_data.temp_ppd_files =
+    cupsArrayNew(_prCompareStrings, NULL, NULL, 0, NULL, _prFreeString);
 
   // Run PAPPL main loop with PAPPL retro-fit framework
   ret = papplMainloop(argc, argv,      // Command line arguments
@@ -68,6 +91,17 @@ prRetroFitPrinterApp(pr_printer_app_config_t *printer_app_config,
 		      _prSystemCB,     // System creation callback
 		      NULL,            // Usage info output callback
 		      &global_data);   // Global data
+
+  // Clean up any temporary PPD files left over on shutdown
+  if (global_data.temp_ppd_files)
+  {
+    for (temp_ppd = (char *)cupsArrayGetFirst(global_data.temp_ppd_files);
+	 temp_ppd;
+	 temp_ppd = (char *)cupsArrayGetNext(global_data.temp_ppd_files))
+      unlink(temp_ppd);
+    cupsArrayDelete(global_data.temp_ppd_files);
+  }
+  pthread_mutex_destroy(&global_data.temp_ppd_mutex);
 
   // Clean up
   cupsArrayDelete(global_data.config->spooling_conversions);
@@ -756,6 +790,13 @@ _prDriverDelete(
   free(extension->stream_filter);
   if (extension->temp_ppd_name)
   {
+    if (extension->global_data && extension->global_data->temp_ppd_files)
+    {
+      pthread_mutex_lock(&extension->global_data->temp_ppd_mutex);
+      cupsArrayRemove(extension->global_data->temp_ppd_files,
+		      extension->temp_ppd_name);
+      pthread_mutex_unlock(&extension->global_data->temp_ppd_mutex);
+    }
     unlink(extension->temp_ppd_name);
     free(extension->temp_ppd_name);
   }
@@ -1515,6 +1556,13 @@ _prDriverSetup(
 	cupsFileClose(tempfp);
 	close(tempfd);
 	extension->temp_ppd_name = strdup(tempfile);
+	if (extension->temp_ppd_name && global_data->temp_ppd_files)
+	{
+	  pthread_mutex_lock(&global_data->temp_ppd_mutex);
+	  cupsArrayAdd(global_data->temp_ppd_files,
+		       strdup(extension->temp_ppd_name));
+	  pthread_mutex_unlock(&global_data->temp_ppd_mutex);
+	}
       }
       else
       {
@@ -1553,6 +1601,18 @@ _prDriverSetup(
       // the function of libppd (and not of libcups) is used, as in
       // libppd the PPD cache data structure is different (Content
       // optimize presets added).
+      if (extension->temp_ppd_name)
+      {
+	if (global_data->temp_ppd_files)
+	{
+	  pthread_mutex_lock(&global_data->temp_ppd_mutex);
+	  cupsArrayRemove(global_data->temp_ppd_files,
+			  extension->temp_ppd_name);
+	  pthread_mutex_unlock(&global_data->temp_ppd_mutex);
+	}
+	unlink(extension->temp_ppd_name);
+	free(extension->temp_ppd_name);
+      }
       ppdCacheDestroy(extension->ppd->cache);
       extension->ppd->cache = NULL;
       ppdClose(extension->ppd);
