@@ -166,21 +166,25 @@ _prCUPSSigchldSigAction(int sig,		// I - Signal number (unused)
   int i;
   pr_printer_app_global_data_t *global_data =
     (pr_printer_app_global_data_t *)_PRCUPSDeviceUserData;
-  pr_backend_t *backend_list = global_data->backend_list;
+  pr_backend_t *backend_list;
 
   (void)sig;
   (void)ucontext;
+
+  if (!global_data || !global_data->backend_list)
+    return;
+
+  backend_list = global_data->backend_list;
 
   // One of the backends terminated, mark it as done and add the status
   // to its record
   for (i = 0; i < MAX_BACKENDS && backend_list[i].name; i ++)
     if (backend_list[i].pid == info->si_pid)
     {
-      papplLog(global_data->system, PAPPL_LOGLEVEL_DEBUG,
-	       "Backend '%s' triggered SIGCHLD", backend_list[i].name);
-      backend_list[i].done = true;
       backend_list[i].status =
 	(info->si_status == SIGTERM ? 0 : info->si_status);
+      backend_list[i].sigchld = 1;
+      backend_list[i].done = 1;
     }
 }
 
@@ -392,11 +396,12 @@ _prCUPSDevList(pappl_device_cb_t cb,
       backend_params.exec_mode = 2; // Run backend in discovery mode, w/o args
 
       // Fill in the backend information...
-      backend->name   = strdup(dent->filename);
-      backend->status = 0;
-      backend->count  = 0;
-      backend->bytes  = 0;
-      backend->done   = false;
+      backend->name    = strdup(dent->filename);
+      backend->status  = 0;
+      backend->count   = 0;
+      backend->bytes   = 0;
+      backend->done    = 0;
+      backend->sigchld = 0;
 
       // Terminating zero mark for SIGCHLD handler
       if (num_backends + 1 < MAX_BACKENDS)
@@ -670,7 +675,7 @@ _prCUPSDevList(pappl_device_cb_t cb,
 	    if (bytes == 0)
 	    {
 	      // Backend terminated
-	      backends[i].done = true;
+	      backends[i].done = 1;
 	    }
 	    else if (bytes < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
 	    {
@@ -695,6 +700,9 @@ _prCUPSDevList(pappl_device_cb_t cb,
       for (i = num_backends, backend = backends; i > 0; i --, backend ++)
 	if (backend->done && backend->pid)
 	{
+	  if (backend->sigchld)
+	    _prCUPSDevLog(&devlog_data, PAPPL_LOGLEVEL_DEBUG,
+			  "Backend '%s' triggered SIGCHLD", backend->name);
 	  cfFilterPClose(backend->pipe, backend->pid, &filter_data);
 	  pid             = backend->pid;
 	  name            = backend->name;

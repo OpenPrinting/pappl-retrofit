@@ -35,7 +35,9 @@
 #include <cups/dir.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <regex.h>
+#include <signal.h>
 
 
 //
@@ -104,13 +106,14 @@ typedef struct pr_driver_extension_s	// Driver data extension
 typedef struct pr_backend_s
 {
   char		*name;			// Name of backend
-  int		pid,			// Process ID
-                status;			// Exit status
+  int		pid;			// Process ID
+  volatile sig_atomic_t status;		// Exit status
   int		pipe;			// Pipe from backend stdout
   int		count;			// Number of devices found
   char          buf[4096];              // Buffer to hold backend output
   size_t        bytes;                  // Bytes in the buffer
-  bool          done;                   // Sub-process finished?
+  volatile sig_atomic_t done,           // Sub-process finished?
+                        sigchld;        // SIGCHLD received?
 } pr_backend_t;
 
 // Global variables for this Printer Application.
@@ -131,6 +134,9 @@ struct pr_printer_app_global_data_s
                                            // running in discovery mode to find
                                            // devices, for access by SIGCHLD
                                            // handler
+  cups_array_t            *temp_ppd_files; // List of temporary PPD files
+                                           // created for active printers
+  pthread_mutex_t         temp_ppd_mutex;  // Mutex for temp_ppd_files
   // Directories for auxiliary files and components
   char              state_dir[1024];     // State/config file directory,
                                          // customizable via STATE_DIR
