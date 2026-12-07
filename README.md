@@ -258,6 +258,15 @@ Enter the web interface
 ```
 http://localhost:8000/
 ```
+By default the server listens on the first free port starting at
+8000. To use a specific port, for example 8080, start the server
+with
+```
+sudo legacy-printer-app server -o server-port=8080 &
+```
+and then open `http://localhost:8080/` in your browser. To control
+the address the server binds to, use `-o listen-hostname=ADDRESS`,
+for example `-o listen-hostname=127.0.0.1`.
 Use the web interface to add a printer. Supply a name, select the
 discovered printer, then select make and model. Also set the loaded
 media and the option defaults.
