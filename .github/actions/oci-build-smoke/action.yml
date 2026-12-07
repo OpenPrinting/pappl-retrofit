@@ -1,0 +1,51 @@
+name: Build and smoke-test a Printer Application OCI image
+description: Build a local image and verify two HTTP requests to its Printer Application.
+
+inputs:
+  context:
+    description: Directory containing the application's source and Containerfile.
+    default: .
+  image-tag:
+    description: Tag to assign to the locally loaded image.
+    required: true
+  hostname:
+    description: Hostname to configure on the Printer Application and use for the probes.
+    required: true
+
+outputs:
+  image-id:
+    description: ID of the loaded and smoke-tested image on this runner.
+    value: ${{ steps.image.outputs.image-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Build and load OCI image
+      uses: docker/build-push-action@v5
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.context }}/Containerfile
+        tags: ${{ inputs.image-tag }}
+        load: true
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+    - name: Identify loaded image
+      id: image
+      shell: bash
+      env:
+        IMAGE_TAG: ${{ inputs.image-tag }}
+      run: |
+        image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE_TAG")
+        printf 'image-id=%s\n' "$image_id" >> "$GITHUB_OUTPUT"
+
+    - name: Check startup and repeated HTTP requests
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        IMAGE_ID: ${{ steps.image.outputs.image-id }}
+        HOSTNAME_FOR_PROBE: ${{ inputs.hostname }}
+      run: bash "$ACTION_PATH/smoke.sh" "$IMAGE_ID" "$HOSTNAME_FOR_PROBE"
