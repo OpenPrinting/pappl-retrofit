@@ -917,18 +917,28 @@ _prSystemWebAddPPD(
 	  if (fp == NULL)
 	  {
 	    // Split out a line...
+	    bool have_line = false;
 	    for (line = bufreadptr; bufreadptr < bufinptr - 1; bufreadptr ++)
 	    {
 	      if (!memcmp(bufreadptr, "\r\n", 2))
 	      {
 		*bufreadptr = '\0';
 		bufreadptr += 2;
+		have_line = true;
 		break;
 	      }
 	    }
 
-	    if (bufreadptr >= bufinptr)
+	    if (!have_line)
+	    {
+	      bufreadptr = line;
+	      if (bytes <= 0)
+	      {
+			status = "Invalid form data.";
+			error = true;
+	      }
 	      break;
+	    }
 	  }
 
 	  if (!*line || fp)
