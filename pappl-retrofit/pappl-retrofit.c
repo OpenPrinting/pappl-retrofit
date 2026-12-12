@@ -253,8 +253,20 @@ prBestMatchingPPD(const char *device_id,	// I - IEEE-1284 device ID
       // score + 4 for 5-char language/country
 
       // PPD is English language version?
-      if (!strcmp(drivers[i].name + strlen(drivers[i].name) - 3, "-en") ||
-	  !strncmp(drivers[i].name + strlen(drivers[i].name) - 6, "-en-", 4))
+      //
+      // Guard the negative offsets below: driver names are normally
+      // much longer than the "-en"/"-en-" suffix being searched for,
+      // but a driver list entry built from a PPD with minimal
+      // make/model/language fields (e.g. a user-added PPD) could
+      // still be shorter. Without this check strlen(name) - 3 (or
+      // - 6) wraps around for such short names and the strcmp()/
+      // strncmp() calls below read before the start of the
+      // allocation.
+      size_t namelen = strlen(drivers[i].name);
+      if ((namelen >= 3 &&
+	   !strcmp(drivers[i].name + namelen - 3, "-en")) ||
+	  (namelen >= 6 &&
+	   !strncmp(drivers[i].name + namelen - 6, "-en-", 4)))
 	score += 1;
 
       // Match the regular expressions on the driver name
@@ -4836,7 +4848,8 @@ _prSystemCB(pappl_len_t    num_options,	// I - Number of options
       loglevel = PAPPL_LOGLEVEL_DEBUG;
     else
     {
-      fprintf(stderr, "ps-printer-app: Bad log-level value '%s'.\n", val);
+      fprintf(stderr, "%s: Bad log-level value '%s'.\n",
+	      global_data->config->system_package_name, val);
       return (NULL);
     }
   }
@@ -4886,7 +4899,8 @@ _prSystemCB(pappl_len_t    num_options,	// I - Number of options
   {
     if (!isdigit(*val & 255))
     {
-      fprintf(stderr, "ps-printer-app: Bad server-port value '%s'.\n", val);
+      fprintf(stderr, "%s: Bad server-port value '%s'.\n",
+	      global_data->config->system_package_name, val);
       return (NULL);
     }
     else
