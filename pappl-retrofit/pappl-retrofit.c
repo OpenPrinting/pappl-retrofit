@@ -1449,32 +1449,35 @@ _prDriverSetup(
     if ((pc = ppdCacheCreateWithPPD(ppd)) != NULL)
       ppd->cache = pc;
 
-    for (i = 0; i < 2; i ++)
+    if (pc)
     {
-      for (j = 0; j < 3; j ++)
+      for (i = 0; i < 2; i ++)
       {
-	snprintf(buf, sizeof(buf), "Presets for %s, %s:",
-		 i == 1 ? "color" : "gray",
-		 j == 0 ? "draft" : (j == 1 ? "normal" : "high"));
-	for (k = 0; k < pc->num_presets[i][j]; k ++)
+	for (j = 0; j < 3; j ++)
+	{
+	  snprintf(buf, sizeof(buf), "Presets for %s, %s:",
+		   i == 1 ? "color" : "gray",
+		   j == 0 ? "draft" : (j == 1 ? "normal" : "high"));
+	  for (k = 0; k < pc->num_presets[i][j]; k ++)
+	    snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " %s=%s",
+		    pc->presets[i][j][k].name, pc->presets[i][j][k].value);
+	  papplLog(system, PAPPL_LOGLEVEL_DEBUG, "%s", buf);
+	}
+      }
+      for (i = 0; i < 5; i ++)
+      {
+	snprintf(buf, sizeof(buf), "Optimize presets %s:",
+		(i == 0 ? "automatic" :
+		 (i == 1 ? "photo" :
+		  (i == 2 ? "graphics" :
+		   (i == 3 ? "text" :
+		    "text and graphics")))));
+	for (k = 0; k < pc->num_optimize_presets[i]; k ++)
 	  snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " %s=%s",
-		  pc->presets[i][j][k].name, pc->presets[i][j][k].value);
+		   pc->optimize_presets[i][k].name,
+		   pc->optimize_presets[i][k].value);
 	papplLog(system, PAPPL_LOGLEVEL_DEBUG, "%s", buf);
       }
-    }
-    for (i = 0; i < 5; i ++)
-    {
-      snprintf(buf, sizeof(buf), "Optimize presets %s:",
-	      (i == 0 ? "automatic" :
-	       (i == 1 ? "photo" :
-		(i == 2 ? "graphics" :
-		 (i == 3 ? "text" :
-		  "text and graphics")))));
-      for (k = 0; k < pc->num_optimize_presets[i]; k ++)
-	snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " %s=%s",
-		 pc->optimize_presets[i][k].name,
-		 pc->optimize_presets[i][k].value);
-      papplLog(system, PAPPL_LOGLEVEL_DEBUG, "%s", buf);
     }
 
     //
