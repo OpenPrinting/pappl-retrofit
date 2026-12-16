@@ -69,6 +69,11 @@ PKG_CONFIG_PATH="/usr/lib/pkgconfig${ma:+:/usr/lib/$ma/pkgconfig}:/usr/local/lib
 export PKG_CONFIG_PATH
 
 apt_install() {
+	# Native runners ship a packages.microsoft.com source we never use; when
+	# its signature lapses, "apt-get update" fails outright and takes every
+	# unrelated package down with it.
+	grep -l "packages.microsoft.com" /etc/apt/sources.list.d/*.list 2>/dev/null \
+		| xargs -r $SUDO rm -f
 	$SUDO apt-get update --fix-missing -y
 	$SUDO apt-get install -y "$@"
 }
