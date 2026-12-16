@@ -1571,7 +1571,13 @@ _prDriverSetup(
 		 "Creating physical PPD file for the CUPS filter: %s",
 		 tempfile);
 	while ((bytes = cupsFileRead(tempfp, buf, sizeof(buf))) > 0)
-	  bytes = write(tempfd, buf, bytes);
+	  if (write(tempfd, buf, bytes) != bytes)
+	  {
+	    papplLog(system, PAPPL_LOGLEVEL_ERROR,
+		     "Unable to write the whole physical PPD file for the "
+		     "CUPS filter: %s", tempfile);
+	    break;
+	  }
 	cupsFileClose(tempfp);
 	close(tempfd);
 	extension->temp_ppd_name = strdup(tempfile);
