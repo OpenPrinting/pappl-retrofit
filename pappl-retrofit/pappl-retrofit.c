@@ -4082,7 +4082,9 @@ _prSetupDriverList(pr_printer_app_global_data_t *global_data)
 	     !strncasecmp(ppd->record.products[0], "Generic", 7)) &&
 	    _prPPDTypeMatchesStreamFormats(ppd->record.type, global_data->config))
 	{
-	  generic_ppd = ppd->record.name;
+	  // Copy the name, the list entry gets freed in the loop below
+	  // while the name is still compared with the following entries
+	  generic_ppd = strdup(ppd->record.name);
 	  break;
 	}
       }
@@ -4105,6 +4107,7 @@ _prSetupDriverList(pr_printer_app_global_data_t *global_data)
       papplLog(system, PAPPL_LOGLEVEL_ERROR,
 	       "Unable to allocate memory for the driver list (%d PPD files "
 	       "found).", num_drivers);
+      free(generic_ppd);
       cupsArrayDelete(ppds);
       global_data->num_drivers = 0;
       global_data->drivers = NULL;
@@ -4125,6 +4128,7 @@ _prSetupDriverList(pr_printer_app_global_data_t *global_data)
       if (!ppd_path)
       {
 	papplLog(system, PAPPL_LOGLEVEL_ERROR, "Unable to allocate memory");
+	free(generic_ppd);
 	return;
       }
       ppd_path->driver_name = strdup("generic");
@@ -4449,6 +4453,8 @@ _prSetupDriverList(pr_printer_app_global_data_t *global_data)
       }
       free(ppd);
     }
+
+    free(generic_ppd);
 
     // Free the compiled regular expression
     if (driver_re)
