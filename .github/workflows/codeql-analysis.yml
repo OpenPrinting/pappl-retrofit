@@ -31,7 +31,7 @@ jobs:
     - name: Install dependencies
       uses: awalsh128/cache-apt-pkgs-action@latest
       with:
-        packages: autoconf automake autopoint build-essential libcups2-dev libcupsfilters-dev libppd-dev libpappl-dev libsane-dev
+        packages: autoconf automake autopoint build-essential libcups2-dev libcupsfilters-dev libppd-dev libpappl-dev
 
     - name: Build project
       run: |
