@@ -34,11 +34,8 @@ lib_LTLIBRARIES = libpappl-retrofit.la
 libpappl_retrofit_la_SOURCES = \
 	pappl-retrofit/pappl-retrofit.c \
 	pappl-retrofit/pappl-retrofit-private.h \
-	pappl-retrofit/pappl-sane.h \
-	pappl-retrofit/pappl-sane.c \
 	pappl-retrofit/print-job.c \
 	pappl-retrofit/print-job-private.h \
-	pappl-retrofit/scan.c \
 	pappl-retrofit/cups-backends.c \
 	pappl-retrofit/cups-backends-private.h \
 	pappl-retrofit/cups-side-back-channel.c \
@@ -53,7 +50,7 @@ libpappl_retrofit_la_LIBADD = \
 	$(CUPSFILTERS_LIBS) \
 	$(PPD_LIBS) \
 	$(PAPPL_LIBS) \
-	-lsane
+	$(SANE_LIBS)
 libpappl_retrofit_la_CFLAGS = \
 	$(CUPS_CFLAGS) \
 	$(CUPSFILTERS_CFLAGS) \
@@ -62,6 +59,15 @@ libpappl_retrofit_la_CFLAGS = \
 libpappl_retrofit_la_LDFLAGS = \
 	-no-undefined \
 	-version-info 1
+
+# SANE scanning helpers (only with SANE, see --with-sane)
+if HAVE_SANE
+libpappl_retrofit_la_SOURCES += \
+	pappl-retrofit/pappl-sane.c \
+	pappl-retrofit/pappl-sane-private.h
+libpappl_retrofit_la_CFLAGS += \
+	$(SANE_CFLAGS)
+endif
 
 EXTRA_DIST += \
 	$(pkgpappl_retrofitinclude_DATA)
@@ -169,8 +175,7 @@ legacy_printer_app_LDADD = \
 	$(CUPS_LIBS) \
 	$(CUPSFILTERS_LIBS) \
 	$(PPD_LIBS) \
-	libpappl-retrofit.la \
-	-lsane
+	libpappl-retrofit.la
 legacy_printer_app_CFLAGS = \
 	$(CUPS_CFLAGS) \
 	$(CUPSFILTERS_CFLAGS) \
@@ -279,6 +284,21 @@ endif
 uninstall-hook:
 
 SUBDIRS =
+
+# Scans with the SANE "test" backend (skipped when it is not installed)
+if HAVE_SANE
+check_PROGRAMS += test_sane_scan
+TESTS += test_sane_scan.sh
+test_sane_scan_SOURCES = pappl-retrofit/test_sane_scan.c
+test_sane_scan_LDADD = \
+	libpappl-retrofit.la \
+	$(SANE_LIBS)
+test_sane_scan_CFLAGS = \
+	-I$(srcdir) \
+	$(SANE_CFLAGS)
+endif
+EXTRA_DIST += \
+	test_sane_scan.sh
 
 # ============================================================
 # Staged-install downstream autopkgtests (DESTDIR staging)

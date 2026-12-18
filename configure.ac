@@ -232,13 +232,26 @@ AC_SUBST(CUPSFILTERS_LIBS)
 PKG_CHECK_MODULES([PPD], [libppd])
 AC_SUBST(PPD_CFLAGS)
 AC_SUBST(PPD_LIBS)
-PKG_CHECK_MODULES([SANE], [sane-backends], [
-  AC_DEFINE([HAVE_SANE], [1], [Define to 1 if you have the SANE libraries installed.])
-  AC_SUBST(SANE_CFLAGS)
-  AC_SUBST(SANE_LIBS)
-], [
-  AC_MSG_ERROR([SANE libraries not found. Please install SANE development packages.])
+
+# SANE is optional: it only builds the scanning helpers (pappl-sane.c).
+AC_ARG_WITH([sane],
+	[AS_HELP_STRING([--with-sane], [Build the SANE scanning helpers (default: if found).])],
+	[with_sane="$withval"],
+	[with_sane=check]
+)
+have_sane=no
+AS_IF([test "x$with_sane" != "xno"], [
+    PKG_CHECK_MODULES([SANE], [sane-backends], [have_sane=yes], [
+        AS_IF([test "x$with_sane" = "xyes"],
+            [AC_MSG_ERROR([--with-sane given but sane-backends was not found])])
+    ])
 ])
+AS_IF([test "x$have_sane" = "xyes"], [
+    AC_DEFINE([HAVE_SANE], [1], [Build the SANE scanning helpers])
+])
+AC_SUBST(SANE_CFLAGS)
+AC_SUBST(SANE_LIBS)
+AM_CONDITIONAL([HAVE_SANE], [test "x$have_sane" = "xyes"])
 
 # ===================================
 # Check for large files and long long
