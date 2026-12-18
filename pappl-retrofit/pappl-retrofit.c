@@ -1622,8 +1622,17 @@ _prDriverSetup(
 
     if (stream_format == NULL || ptr == NULL)
     {
-      papplLog(system, PAPPL_LOGLEVEL_ERROR,
-	       "No format found for printing in streaming mode");
+      free(ptr);
+      // Name the missing filters, usually a wrong filter directory
+      ptr = _prPPDMissingFilters(ppd->num_filters, ppd->filters,
+				 global_data->filter_dir);
+      if (ptr)
+	papplLog(system, PAPPL_LOGLEVEL_ERROR,
+		 "No format found for printing in streaming mode (CUPS filters not found in %s: %s); set the \"filter-directory\" server option or FILTER_DIR to the directory holding them",
+		 global_data->filter_dir, ptr);
+      else
+	papplLog(system, PAPPL_LOGLEVEL_ERROR,
+		 "No format found for printing in streaming mode");
       free(ptr);
       // We do the removal of the PPD cache separately to assure that
       // the function of libppd (and not of libcups) is used, as in
