@@ -5085,6 +5085,10 @@ _prSystemCB(pappl_len_t    num_options,	// I - Number of options
   if (global_data->config->extra_setup_cb)
     (global_data->config->extra_setup_cb)(global_data);
 
+  // "Add LPD Printer" page, PAPPL's "Add Printer" page cannot set up
+  // LPD queues (they need a host and a queue name)
+  _prSetupAddLPDPrinterPage(global_data);
+
   papplSystemSetFooterHTML(system, global_data->config->web_if_footer);
   papplSystemSetSaveCallback(system, (pappl_save_cb_t)papplSystemSaveState,
 			     (void *)(global_data->state_file));
