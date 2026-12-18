@@ -37,6 +37,8 @@ extern "C" {
 extern void   _prPrinterWebDeviceConfig(pappl_client_t *client,
 					pappl_printer_t *printer);
 extern void   _prSystemWebAddPPD(pappl_client_t *client, void *data);
+extern void   _prSystemWebAddLPDPrinter(pappl_client_t *client, void *data);
+extern void   _prSetupAddLPDPrinterPage(void *data);
 
 
 //

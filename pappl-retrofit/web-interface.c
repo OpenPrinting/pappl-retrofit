@@ -24,6 +24,9 @@
 #include <ppd/ppd.h>
 #include <cups/cups.h>
 #include <pappl-retrofit/libcups2-private.h>
+#include <ctype.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 
 //
@@ -1593,4 +1596,254 @@ _prSystemWebAddPPD(
   cupsArrayDelete(uploaded);
   cupsArrayDelete(accepted_report);
   cupsArrayDelete(rejected_report);
+}
+
+
+//
+// '_prCUPSBackendUsable()' - Check whether a CUPS backend in our
+//                            backend directory can be run, applying
+//                            the same rules as the device discovery
+//                            in _prCUPSDevList()
+//
+
+static bool				// O - `true` if usable
+_prCUPSBackendUsable(
+    pr_printer_app_global_data_t *global_data, // I - Global data
+    const char *name)			// I - Backend name
+{
+  char		path[2048];		// Backend path
+  struct stat	fileinfo;		// Backend file info
+  const char	*list,			// Include or exclude list
+		*ptr;			// Pointer into list
+  size_t	len = strlen(name);	// Length of backend name
+  bool		listed;			// Backend is on the list?
+
+
+  if (!(global_data->config->components & PR_COPTIONS_CUPS_BACKENDS))
+    return (false);
+
+  snprintf(path, sizeof(path), "%s/%s", global_data->backend_dir, name);
+  if (stat(path, &fileinfo) || !S_ISREG(fileinfo.st_mode) ||
+      access(path, X_OK))
+    return (false);
+
+  // Same ownership rules as for the backends run in discovery mode
+  if (!geteuid() &&
+      (fileinfo.st_uid || (fileinfo.st_mode & (S_IWGRP | S_IWOTH | S_ISUID))))
+    return (false);
+
+  for (int i = 0; i < 2; i ++)
+  {
+    list = i ? global_data->config->backends_only :
+               global_data->config->backends_ignore;
+    if (!list || !list[0])
+      continue;
+
+    listed = false;
+    for (ptr = strstr(list, name); ptr; ptr = strstr(ptr + 1, name))
+      if ((ptr == list || !isalnum(*(ptr - 1) & 255)) &&
+	  !isalnum(ptr[len] & 255))
+      {
+	listed = true;
+	break;
+      }
+
+    if (listed != (i == 1))
+      return (false);
+  }
+
+  return (true);
+}
+
+
+//
+// '_prSystemWebAddLPDPrinter()' - Web interface page for adding a
+//                                 printer on an LPD/LPR queue. The
+//                                 "Add Printer" page of PAPPL only
+//                                 takes a host name, but an LPD
+//                                 device needs a host and a queue
+//                                 name. We use the "lpd" CUPS
+//                                 backend through our "cups" scheme.
+//
+
+void
+_prSystemWebAddLPDPrinter(
+    pappl_client_t *client,		// I - Client
+    void           *data)		// I - Global data
+{
+  pr_printer_app_global_data_t *global_data =
+    (pr_printer_app_global_data_t *)data;
+  pappl_system_t *system = global_data->system; // System
+  const char	*status = NULL;		// Status text, if any
+  char		printer_name[128] = "",	// Printer name
+		driver_name[128] = "",	// Driver name
+		hostname[256] = "",	// Host name or IP address
+		queue[256] = "",	// LPD queue name
+		device_uri[1024],	// Device URI
+		dns_sd_name[256],	// DNS-SD name
+		*ptr;			// Pointer into string
+  int		i;			// Looping var
+
+
+  if (!papplClientHTMLAuthorize(client))
+    return;
+
+  if (papplClientGetMethod(client) == HTTP_STATE_POST)
+  {
+    int			num_form = 0;	// Number of form variables
+    cups_option_t	*form = NULL;	// Form variables
+    const char		*value;		// Form value
+    http_addrlist_t	*list;		// Address list
+    pappl_printer_t	*printer;	// New printer
+
+    if ((num_form = papplClientGetForm(client, &form)) == 0)
+      status = "Invalid form data.";
+    else if (!papplClientIsValidForm(client, num_form, form))
+      status = "Invalid form submission.";
+    else
+    {
+      if ((value = cupsGetOption("printer_name", num_form, form)) != NULL)
+	snprintf(printer_name, sizeof(printer_name), "%s", value);
+      if ((value = cupsGetOption("driver_name", num_form, form)) != NULL)
+	snprintf(driver_name, sizeof(driver_name), "%s", value);
+      if ((value = cupsGetOption("hostname", num_form, form)) != NULL)
+      {
+	while (isspace(*value & 255))
+	  value ++;
+	snprintf(hostname, sizeof(hostname), "%s", value);
+	for (ptr = hostname + strlen(hostname) - 1;
+	     ptr >= hostname && isspace(*ptr & 255); ptr --)
+	  *ptr = '\0';
+      }
+      if ((value = cupsGetOption("queue", num_form, form)) != NULL)
+	snprintf(queue, sizeof(queue), "%s", value);
+
+      for (ptr = queue; *ptr; ptr ++)
+	if (*ptr == '/' || iscntrl(*ptr & 255))
+	  break;
+
+      if (!printer_name[0])
+	status = "Please enter a printer name.";
+      else if (!hostname[0])
+	status = "Please enter a hostname or IP address for the printer.";
+      else if (!queue[0] || *ptr)
+	status = "Please enter a queue name without slashes.";
+      else if (!driver_name[0])
+	status = "Please select a driver.";
+      else if ((list = httpAddrGetList(hostname, AF_UNSPEC, "515")) == NULL)
+	status = "Unable to lookup address.";
+      else
+      {
+	httpAddrFreeList(list);
+
+	// "cups:" followed by the CUPS device URI, as for the discovered
+	// devices of our "cups" scheme
+	snprintf(device_uri, sizeof(device_uri), "%s", "cups:");
+	httpAssembleURIf(HTTP_URI_CODING_ALL, device_uri + 5,
+			 sizeof(device_uri) - 5, "lpd", NULL, hostname, 0,
+			 "/%s", queue);
+
+	if ((printer = papplPrinterCreate(system, 0, printer_name,
+					  driver_name, NULL,
+					  device_uri)) != NULL)
+	{
+	  // Advertise the printer (setting the DNS-SD name registers it)
+	  papplPrinterGetDNSSDName(printer, dns_sd_name, sizeof(dns_sd_name));
+	  papplPrinterSetDNSSDName(printer, dns_sd_name);
+
+	  papplPrinterGetPath(printer, NULL, dns_sd_name, sizeof(dns_sd_name));
+	  papplClientRespondRedirect(client, HTTP_STATUS_FOUND, dns_sd_name);
+	  cupsFreeOptions(num_form, form);
+	  return;
+	}
+
+	switch (errno)
+	{
+	  case EEXIST :
+	      status = "A printer with that name already exists.";
+	      break;
+	  case EIO :
+	      status = "Unable to use that driver.";
+	      break;
+	  case EINVAL :
+	      status = "Printer names must start with a letter or underscore and cannot contain special characters.";
+	      break;
+	  default :
+	      status = strerror(errno);
+	      break;
+	}
+      }
+    }
+
+    cupsFreeOptions(num_form, form);
+  }
+
+  if (!papplClientRespond(client, HTTP_STATUS_OK, NULL, "text/html", 0, 0))
+    return;
+  papplClientHTMLHeader(client, "Add LPD Printer", 0);
+  papplClientHTMLPuts(client,
+		      "    <div class=\"content\">\n"
+		      "      <div class=\"row\">\n"
+		      "        <div class=\"col-12\">\n"
+		      "          <h1 class=\"title\">Add LPD Printer</h1>\n");
+
+  if (status)
+    papplClientHTMLPrintf(client, "          <div class=\"banner\">%s</div>\n",
+			  status);
+
+  papplClientHTMLPuts(client,
+		      "          <p>Add a printer or print server which accepts jobs with the LPD/LPR protocol (port 515).</p>\n");
+
+  papplClientHTMLStartForm(client, papplClientGetURI(client), false);
+  papplClientHTMLPrintf(client,
+			"          <table class=\"form\">\n"
+			"            <tbody>\n"
+			"              <tr><th><label for=\"printer_name\">Name:</label></th><td><input type=\"text\" name=\"printer_name\" id=\"printer_name\" placeholder=\"Name of printer\" value=\"%s\" required></td></tr>\n"
+			"              <tr><th><label for=\"hostname\">Hostname/IP Address:</label></th><td><input type=\"text\" name=\"hostname\" id=\"hostname\" placeholder=\"IP address or hostname\" value=\"%s\" required></td></tr>\n"
+			"              <tr><th><label for=\"queue\">Queue:</label></th><td><input type=\"text\" name=\"queue\" id=\"queue\" placeholder=\"Queue name on the printer or server\" pattern=\"[^/]+\" value=\"%s\" required></td></tr>\n"
+			"              <tr><th><label for=\"driver_name\">Driver Name:</label></th><td><select name=\"driver_name\" id=\"driver_name\" required><option value=\"\">Select Driver</option>",
+			printer_name, hostname, queue);
+
+  for (i = 0; i < global_data->num_drivers; i ++)
+    papplClientHTMLPrintf(client, "<option value=\"%s\"%s>%s</option>",
+			  global_data->drivers[i].name,
+			  !strcmp(global_data->drivers[i].name, driver_name) ?
+			  " selected" : "",
+			  global_data->drivers[i].description);
+
+  papplClientHTMLPuts(client,
+		      "</select></td></tr>\n"
+		      "              <tr><th></th><td><input type=\"submit\" value=\"Add Printer\"></td></tr>\n"
+		      "            </tbody>\n"
+		      "          </table>\n"
+		      "        </form>\n"
+		      "        </div>\n"
+		      "      </div>\n"
+		      "    </div>\n");
+
+  papplClientHTMLFooter(client);
+}
+
+
+//
+// '_prSetupAddLPDPrinterPage()' - Add the "Add LPD Printer" page to the
+//                                 web interface if the "lpd" CUPS
+//                                 backend can be used
+//
+
+void
+_prSetupAddLPDPrinterPage(void *data)	// I - Global data
+{
+  pr_printer_app_global_data_t *global_data =
+    (pr_printer_app_global_data_t *)data;
+
+
+  if (!_prCUPSBackendUsable(global_data, "lpd"))
+    return;
+
+  papplSystemAddResourceCallback(global_data->system, "/addlpd", "text/html",
+				 (pappl_resource_cb_t)_prSystemWebAddLPDPrinter,
+				 global_data);
+  papplSystemAddLink(global_data->system, "Add LPD Printer", "/addlpd",
+		     PAPPL_LOPTIONS_OTHER | PAPPL_LOPTIONS_HTTPS_REQUIRED);
 }
