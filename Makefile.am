@@ -35,6 +35,8 @@ libpappl_retrofit_la_SOURCES = \
 	pappl-retrofit/pappl-retrofit.c \
 	pappl-retrofit/pappl-retrofit-private.h \
 	pappl-retrofit/print-job.c \
+	pappl-retrofit/child-log.c \
+	pappl-retrofit/child-log-private.h \
 	pappl-retrofit/print-job-private.h \
 	pappl-retrofit/cups-backends.c \
 	pappl-retrofit/cups-backends-private.h \
@@ -74,11 +76,13 @@ EXTRA_DIST += \
 #
 check_PROGRAMS = \
 	test_backend_parse \
+	test_child_log \
 	test_ascii85 \
 	test_devid_match \
 	test_public_api_abi
 TESTS = \
 	test_backend_parse \
+	test_child_log \
 	test_ascii85 \
 	test_devid_match \
 	test_public_api_abi \
@@ -96,6 +100,21 @@ test_backend_parse_LDADD = \
 	$(PPD_LIBS) \
 	$(PAPPL_LIBS)
 test_backend_parse_CFLAGS = \
+	-I$(srcdir) \
+	-I$(srcdir)/pappl-retrofit/ \
+	$(CUPS_CFLAGS) \
+	$(CUPSFILTERS_CFLAGS) \
+	$(PPD_CFLAGS) \
+	$(PAPPL_CFLAGS)
+
+test_child_log_SOURCES = pappl-retrofit/test_child_log.c
+test_child_log_LDADD = \
+	libpappl-retrofit.la \
+	$(CUPS_LIBS) \
+	$(CUPSFILTERS_LIBS) \
+	$(PPD_LIBS) \
+	$(PAPPL_LIBS)
+test_child_log_CFLAGS = \
 	-I$(srcdir) \
 	-I$(srcdir)/pappl-retrofit/ \
 	$(CUPS_CFLAGS) \
