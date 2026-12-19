@@ -20,6 +20,7 @@
 #endif
 
 #include <pappl-retrofit/pappl-retrofit-private.h>
+#include <pappl-retrofit/child-log-private.h>
 #include <pappl-retrofit/pappl1-private.h>
 #include <pappl-retrofit/libcups2-private.h>
 
@@ -5077,6 +5078,13 @@ _prSystemCB(pappl_len_t    num_options,	// I - Number of options
     return (NULL);
 
   global_data->system = system;
+
+  // Filter functions run in fork()ed children which must not call PAPPL's
+  // logging functions; relay their log messages through the main process
+  if (!_prChildLogStart(system, _prChildLogCB))
+    papplLog(system, PAPPL_LOGLEVEL_WARN,
+	     "Unable to start the log relay for filter processes: %s",
+	     strerror(errno));
 
   // Honor "private-server", as PAPPL does. Do not create any TCP
   // listener at all, leaving only the domain socket PAPPL's mainloop
