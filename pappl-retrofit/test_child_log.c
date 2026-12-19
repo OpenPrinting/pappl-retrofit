@@ -114,7 +114,8 @@ main(void)
       if (i == 1)
       {
         // Oversized messages get truncated, not split
-	longmsg = malloc(3 * PIPE_BUF);
+	if ((longmsg = malloc(3 * PIPE_BUF)) == NULL)
+	  _exit(5);
 	memset(longmsg, 'x', 3 * PIPE_BUF - 1);
 	longmsg[3 * PIPE_BUF - 1] = '\0';
 	if (!_prChildLogSend(999, 1, longmsg))
