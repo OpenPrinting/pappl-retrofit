@@ -1115,18 +1115,22 @@ _prFilter(
     char *line = NULL;
     size_t len = 0;
 
-    fp = fdopen(fd, "r");
-    while (getline(&line, &len, fp) != -1)
-      if (strncmp(line, "%%#PDF-BANNER", 13) == 0 ||
-	  strncmp(line, "%%PDF-BANNER", 12) == 0)
-      {
-	papplLogJob(job, PAPPL_LOGLEVEL_DEBUG,
-		    "Input PDF file is banner or test page file, calling bannertopdf to add printer and job information");
-	is_banner = 1;
-	job_data->filter_data->content_type = "application/vnd.cups-pdf-banner";
-	break;
-      }
-    rewind(fp);
+    // Scan a duplicate of the descriptor, so that fclose() leaves "fd" open
+    if ((fp = fdopen(dup(fd), "r")) != NULL)
+    {
+      while (getline(&line, &len, fp) != -1)
+        if (strncmp(line, "%%#PDF-BANNER", 13) == 0 ||
+	    strncmp(line, "%%PDF-BANNER", 12) == 0)
+        {
+	  papplLogJob(job, PAPPL_LOGLEVEL_DEBUG,
+		      "Input PDF file is banner or test page file, calling bannertopdf to add printer and job information");
+	  is_banner = 1;
+	  job_data->filter_data->content_type = "application/vnd.cups-pdf-banner";
+	  break;
+        }
+      rewind(fp);
+      fclose(fp);
+    }
     free(line);
   }
 
@@ -1154,6 +1158,7 @@ _prFilter(
       papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Unable to allocate memory");
       free(ppd_filter_params);
       _prFreeJobData(job_data);
+      close(fd);
       return (false);
     }
     ppd_filter_params->filter = filter_path;
@@ -1176,6 +1181,7 @@ _prFilter(
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Unable to allocate memory");
     free(print_params);
     _prFreeJobData(job_data);
+    close(fd);
     return (false);
   }
   print_params->device = device;
@@ -1209,11 +1215,16 @@ _prFilter(
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
                 "No filter chain available for the print job");
     close(nullfd);
+    close(fd);
     return (false);
   }
 
+  // cfFilterChain() closes its input and output, so we must not close
+  // them again: by then another thread may have got the same descriptor
+  // numbers (another job's pipe, a client connection, the log file)
   if (cfFilterChain(fd, nullfd, 1, job_data->filter_data, job_data->chain) == 0)
     ret = true;
+  fd = nullfd = -1;
 
   //
   // Update status
@@ -1253,8 +1264,6 @@ _prFilter(
     free(ppd_filter_params);
   papplJobDeletePrintOptions(job_options);
   _prFreeJobData(job_data);
-  close(fd);
-  close(nullfd);
 
   return (ret);
 }
