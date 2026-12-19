@@ -2369,7 +2369,9 @@ prPSRasterStartJob(
   if (!job_data)
     return (false);
 
-  job_data->device_file = fdopen(job_data->device_fd, "w");
+  // Write to a duplicate of the descriptor, so that fclose() in
+  // prPSRasterEndJob() leaves device_fd for cfFilterPClose()
+  job_data->device_file = fdopen(dup(job_data->device_fd), "w");
 
   global_data = job_data->global_data;
   devout = job_data->device_file;
