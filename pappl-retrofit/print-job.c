@@ -912,6 +912,7 @@ _prCreateJobData(pappl_job_t *job,
   if (!filter_data)
   {
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Unable to allocate memory");
+    cupsFreeOptions(num_options, options);
     free(job_data);
     return (NULL);
   }
@@ -944,6 +945,11 @@ _prCreateJobData(pappl_job_t *job,
   if (!filter_data_ext)
   {
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Unable to allocate memory");
+    free(filter_data->printer);
+    free(filter_data->job_user);
+    free(filter_data->job_title);
+    cupsFreeOptions(num_options, options);
+    free(filter_data);
     free(job_data);
     return (NULL);
   }
@@ -1012,7 +1018,11 @@ _prFilter(
   papplLogJob(job, PAPPL_LOGLEVEL_DEBUG,
 	      "Printing job in spooling mode");
 
-  job_data = _prCreateJobData(job, job_options);
+  if ((job_data = _prCreateJobData(job, job_options)) == NULL)
+  {
+    papplJobDeletePrintOptions(job_options);
+    return (false);
+  }
   filter_data_ext =
     (ppd_filter_data_ext_t *)cfFilterDataGetExt(job_data->filter_data,
 						PPD_FILTER_DATA_EXT);
@@ -1821,7 +1831,8 @@ _prRasterPrepareJob(
 	      starttype);
 
   // Load PPD file and determine the PPD options equivalent to the job options
-  job_data = _prCreateJobData(job, options);
+  if ((job_data = _prCreateJobData(job, options)) == NULL)
+    return (NULL);
   papplLogJob(job, PAPPL_LOGLEVEL_DEBUG,
 	      "Filtering data to get format %s to send off to the driver or device",
 	      job_data->stream_format->dsttype);
