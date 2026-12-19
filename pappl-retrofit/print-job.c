@@ -20,6 +20,7 @@
 #endif
 
 #include <pappl-retrofit/print-job-private.h>
+#include <pappl-retrofit/child-log-private.h>
 #include <pappl-retrofit/pappl-retrofit-private.h>
 #include <pappl-retrofit/pappl1-private.h>
 #include <pappl-retrofit/libcups2-private.h>
@@ -1114,18 +1115,22 @@ _prFilter(
     char *line = NULL;
     size_t len = 0;
 
-    fp = fdopen(fd, "r");
-    while (getline(&line, &len, fp) != -1)
-      if (strncmp(line, "%%#PDF-BANNER", 13) == 0 ||
-	  strncmp(line, "%%PDF-BANNER", 12) == 0)
-      {
-	papplLogJob(job, PAPPL_LOGLEVEL_DEBUG,
-		    "Input PDF file is banner or test page file, calling bannertopdf to add printer and job information");
-	is_banner = 1;
-	job_data->filter_data->content_type = "application/vnd.cups-pdf-banner";
-	break;
-      }
-    rewind(fp);
+    // Scan a duplicate of the descriptor, so that fclose() leaves "fd" open
+    if ((fp = fdopen(dup(fd), "r")) != NULL)
+    {
+      while (getline(&line, &len, fp) != -1)
+        if (strncmp(line, "%%#PDF-BANNER", 13) == 0 ||
+	    strncmp(line, "%%PDF-BANNER", 12) == 0)
+        {
+	  papplLogJob(job, PAPPL_LOGLEVEL_DEBUG,
+		      "Input PDF file is banner or test page file, calling bannertopdf to add printer and job information");
+	  is_banner = 1;
+	  job_data->filter_data->content_type = "application/vnd.cups-pdf-banner";
+	  break;
+        }
+      rewind(fp);
+      fclose(fp);
+    }
     free(line);
   }
 
@@ -1153,6 +1158,7 @@ _prFilter(
       papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Unable to allocate memory");
       free(ppd_filter_params);
       _prFreeJobData(job_data);
+      close(fd);
       return (false);
     }
     ppd_filter_params->filter = filter_path;
@@ -1175,12 +1181,14 @@ _prFilter(
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR, "Unable to allocate memory");
     free(print_params);
     _prFreeJobData(job_data);
+    close(fd);
     return (false);
   }
   print_params->device = device;
   print_params->device_uri = job_data->device_uri;
   print_params->job = job;
   print_params->global_data = global_data;
+  _prPrepareDebugCopy(print_params);
   job_data->print->function = _prPrintFilterFunction;
   job_data->print->parameters = print_params;
   job_data->print->name = "Backend";
@@ -1207,11 +1215,16 @@ _prFilter(
     papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
                 "No filter chain available for the print job");
     close(nullfd);
+    close(fd);
     return (false);
   }
 
+  // cfFilterChain() closes its input and output, so we must not close
+  // them again: by then another thread may have got the same descriptor
+  // numbers (another job's pipe, a client connection, the log file)
   if (cfFilterChain(fd, nullfd, 1, job_data->filter_data, job_data->chain) == 0)
     ret = true;
+  fd = nullfd = -1;
 
   //
   // Update status
@@ -1251,8 +1264,6 @@ _prFilter(
     free(ppd_filter_params);
   papplJobDeletePrintOptions(job_options);
   _prFreeJobData(job_data);
-  close(fd);
-  close(nullfd);
 
   return (ret);
 }
@@ -1329,13 +1340,37 @@ _prJobLog(void *data,
   va_list arglist;
   pappl_job_t *job = (pappl_job_t *)data;
   char buf[1024];
-  int page, copies;
 
 
   va_start(arglist, message);
   vsnprintf(buf, sizeof(buf) - 1, message, arglist);
-  fflush(stdout);
   va_end(arglist);
+
+  // Filter functions run in fork()ed children which must not call PAPPL,
+  // let the main process log for them
+  if (_prChildLogInChild())
+  {
+    _prChildLogSend(papplJobGetID(job), level, buf);
+    return;
+  }
+
+  fflush(stdout);
+  _prJobLogMessage(job, level, buf);
+}
+
+
+//
+// '_prJobLogMessage()' - Log a formatted filter message for a job.
+//
+
+void
+_prJobLogMessage(pappl_job_t *job,
+		 int         level,
+		 const char  *buf)
+{
+  int page, copies;
+
+
   if (level == CF_LOGLEVEL_CONTROL)
   {
     if (sscanf(buf, "PAGE: %d %d", &page, &copies) == 2)
@@ -1350,6 +1385,30 @@ _prJobLog(void *data,
   }
   else
     papplLogJob(job, (pappl_loglevel_t)level, "%s", buf);
+}
+
+
+//
+// '_prChildLogCB()' - Log a message relayed from a filter process.
+//
+
+void
+_prChildLogCB(pappl_system_t *system,
+	      pappl_job_t    *job,
+	      int            job_id,
+	      int            level,
+	      const char     *message)
+{
+  if (job)
+    _prJobLogMessage(job, level, message);
+  else if (level != CF_LOGLEVEL_CONTROL)
+  {
+    if (job_id > 0)
+      papplLog(system, (pappl_loglevel_t)level, "[Job %d] %s", job_id,
+	       message);
+    else
+      papplLog(system, (pappl_loglevel_t)level, "%s", message);
+  }
 }
 
 
@@ -1465,6 +1524,33 @@ _prCleanDebugCopies(pr_printer_app_global_data_t *global_data)
 
 
 //
+// '_prPrepareDebugCopy()' - Remove old debug copies and, in debug mode,
+//                           set the name of this job's debug copy for
+//                           _prPrintFilterFunction().  Must be called in
+//                           the main process, as it uses PAPPL.
+//
+
+void
+_prPrepareDebugCopy(pr_print_filter_function_data_t *params)
+{
+  pr_printer_app_global_data_t *global_data = params->global_data;
+
+
+  params->debug_filename[0] = '\0';
+
+  // Remove debug copies of old jobs
+  _prCleanDebugCopies(global_data);
+
+  if (papplSystemGetLogLevel(global_data->system) == PAPPL_LOGLEVEL_DEBUG)
+    // Debug copy file name (in spool directory)
+    snprintf(params->debug_filename, sizeof(params->debug_filename),
+	     "%s/debug-jobdata-%s-%d.prn", global_data->spool_dir,
+	     papplPrinterGetName(papplJobGetPrinter(params->job)),
+	     papplJobGetID(params->job));
+}
+
+
+//
 // '_prPrintFilterFunction()' - Print file.
 //
 //                              This function has the format of a
@@ -1511,33 +1597,24 @@ _prPrintFilterFunction(int inputfd,           // I - File descriptor input
   pr_print_filter_function_data_t *params =
     (pr_print_filter_function_data_t *)parameters;
   pappl_device_t       *device = params->device; // PAPPL output device
-  pappl_job_t          *job = params->job;
-  pappl_printer_t      *printer;
-  pr_printer_app_global_data_t *global_data = params->global_data;
-  char                 filename[2048];        // Name for debug copy of the
-                                              // job
   int                  debug_fd = -1;         // File descriptor for debug copy
 
 
   (void)inputseekable;
 
-  // Remove debug copies of old jobs
-  _prCleanDebugCopies(global_data);
-
-  if (papplSystemGetLogLevel(global_data->system) == PAPPL_LOGLEVEL_DEBUG)
+  // This runs in a fork()ed child, so the main process has already
+  // removed old debug copies and checked the log level for us
+  // (_prPrepareDebugCopy())
+  if (params->debug_filename[0])
   {
     // We are in debug mode
-    // Debug copy file name (in spool directory)
-    printer = papplJobGetPrinter(job);
-    snprintf(filename, sizeof(filename), "%s/debug-jobdata-%s-%d.prn",
-	     global_data->spool_dir, papplPrinterGetName(printer),
-	     papplJobGetID(job));
     if (log)
       log(ld, CF_LOGLEVEL_DEBUG,
 	  "Backend: Creating debug copy of what goes to the printer: %s",
-	  filename);
+	  params->debug_filename);
     // Open the file
-    debug_fd = open(filename, O_CREAT | O_WRONLY, S_IRUSR | S_IWUSR);
+    debug_fd = open(params->debug_filename, O_CREAT | O_WRONLY,
+		    S_IRUSR | S_IWUSR);
   }
 
   while ((bytes = read(inputfd, buffer, sizeof(buffer))) > 0)
@@ -1915,6 +1992,7 @@ _prRasterPrepareJob(
   print_params->device_uri = job_data->device_uri;
   print_params->job = job;
   print_params->global_data = job_data->global_data;
+  _prPrepareDebugCopy(print_params);
   job_data->print->function = _prPrintFilterFunction;
   job_data->print->parameters = print_params;
   job_data->print->name = "Backend";

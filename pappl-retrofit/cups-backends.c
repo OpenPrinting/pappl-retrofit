@@ -16,6 +16,7 @@
 //
 
 #include <pappl-retrofit/cups-backends-private.h>
+#include <pappl-retrofit/child-log-private.h>
 #include <pappl-retrofit/cups-side-back-channel-private.h>
 #include <pappl-retrofit/pappl-retrofit.h>
 #include <pappl-retrofit/libcups2-private.h>
@@ -89,6 +90,21 @@ _prCUPSDevLog(void *data,
   va_start(ap, message);
   vsnprintf(buffer, sizeof(buffer), message, ap);
   va_end(ap);
+
+  // In a fork()ed child (backend run by cfFilterPOpen()) we must not call
+  // PAPPL, let the main process log for us
+  if (_prChildLogInChild())
+  {
+    if (level == CF_LOGLEVEL_CONTROL)
+    {
+      buffer[sizeof(buffer) - 18] = '\0';
+      memmove(buffer + 17, buffer, strlen(buffer) + 1);
+      memcpy(buffer, "Control message: ", 17);
+      level = CF_LOGLEVEL_DEBUG;
+    }
+    _prChildLogSend(0, level, buffer);
+    return;
+  }
 
   switch(level)
   {
