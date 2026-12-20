@@ -118,6 +118,12 @@ extern bool   _prDummyDevice(const char *device_info, const char *device_uri,
 extern double _prGetCurrentTime(void);
 extern void   _prCUPSDevLog(void *data, cf_loglevel_t level,
 			    const char *message, ...);
+struct pr_backend_s;
+extern bool   _prCUPSDevProcessOutput(struct pr_backend_s *backend,
+				      int num_backends,
+				      cups_array_t *devices,
+				      pappl_device_cb_t cb, void *data,
+				      pr_cups_devlog_data_t *devlog_data);
 extern int    _prCUPSCompareDevices(pr_backend_device_t *d0,
 				    pr_backend_device_t *d1);
 extern void   _prCUPSSigchldSigAction(int sig, siginfo_t *info,

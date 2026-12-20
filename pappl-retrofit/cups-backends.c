@@ -211,6 +211,258 @@ _prCUPSSigchldSigAction(int sig,		// I - Signal number (unused)
 
 
 //
+// '_prCUPSDevProcessOutput()' - Process the complete lines of discovery
+//                               output which a CUPS backend has written
+//                               into its buffer.
+//
+// Only the first "backend->bytes" bytes of "backend->buf" are looked at.
+// Complete lines are parsed and removed from the buffer, a partial line
+// is kept for the next read. A line which does not fit into the buffer is
+// dropped. Returns "true" if the device callback asked to stop the
+// discovery.
+//
+
+bool					// O - `true` to stop discovery
+_prCUPSDevProcessOutput(
+    pr_backend_t          *backend,	// I - Backend
+    int                   num_backends,	// I - Number of backends running
+    cups_array_t          *devices,	// I - Devices found so far
+    pappl_device_cb_t     cb,		// I - Device callback
+    void                  *data,	// I - Device callback data
+    pr_cups_devlog_data_t *devlog_data)	// I - Logging data
+{
+  bool		ret;			// Return value of the callback
+  char		buf[2048],		// Device info for the callback
+		line[sizeof(backend->buf)],
+					// Line from backend, for logging
+		*newline,		// Where in the buffer starts the next line?
+		*ptr1,			// Pointer into line
+		*ptr2,			// Pointer into line
+		*dclass,		// Device class
+		*uri,			// Device URI
+		*info,			// Device info
+		*device_id;		// 1284 device ID
+  pr_backend_device_t *device;		// New device
+
+
+  //
+  // Each line is of the form:
+  //
+  //   class URI "make model" "name" ["1284 device ID"] ["location"]
+  //
+
+  while ((newline = memchr(backend->buf, '\n', backend->bytes)) != NULL)
+  {
+    // We have read at least one line
+    *newline = '\0';
+    newline ++;
+
+    // Save the line for logging
+    snprintf(line, sizeof(line), "%s", backend->buf);
+
+    // device-class
+    ptr1 = backend->buf;
+    for (dclass = ptr1; *ptr1; ptr1 ++)
+      if (isspace(*ptr1 & 255))
+	break;
+    while (isspace(*ptr1 & 255))
+      *ptr1++ = '\0';
+
+    // device-uri
+    if (!*ptr1)
+      goto error;
+    for (uri = ptr1; *ptr1; ptr1 ++)
+      if (isspace(*ptr1 & 255))
+	break;
+    while (isspace(*ptr1 & 255))
+      *ptr1++ = '\0';
+
+    // Check whether we have discovered an actual device here
+    // and not something like
+    //
+    //    network socket "Unknown" "AppSocket/HP JetDirect"
+    //
+    if (!strchr(uri, ':'))
+    {
+      _prCUPSDevLog(devlog_data, PAPPL_LOGLEVEL_DEBUG,
+		    "Non-device output line from '%s': %s",
+		    backend->name, line);
+      goto nextline;
+    }
+
+    // device-make-and-model
+    if (*ptr1 != '\"')
+      goto error;
+    for (ptr1 ++; *ptr1 && *ptr1 != '\"'; ptr1 ++)
+    {
+      if (*ptr1 == '\\' && ptr1[1])
+	for (ptr2 = ptr1; *ptr2; ptr2 ++)
+	  *ptr2 = *(ptr2 + 1);
+    }
+    if (*ptr1 != '\"')
+      goto error;
+    for (*ptr1++ = '\0'; isspace(*ptr1 & 255); *ptr1++ = '\0');
+
+    // device-info
+    if (*ptr1 != '\"')
+      goto error;
+    for (ptr1 ++, info = ptr1; *ptr1 && *ptr1 != '\"'; ptr1 ++)
+    {
+      if (*ptr1 == '\\' && ptr1[1])
+	for (ptr2 = ptr1; *ptr2; ptr2 ++)
+	  *ptr2 = *(ptr2 + 1);
+    }
+    if (*ptr1 != '\"')
+      goto error;
+    for (*ptr1++ = '\0'; isspace(*ptr1 & 255); *ptr1++ = '\0');
+
+    // device-id
+    if (*ptr1 == '\"')
+    {
+      for (ptr1 ++, device_id = ptr1; *ptr1 && *ptr1 != '\"';
+	   ptr1 ++)
+      {
+	if (*ptr1 == '\\' && ptr1[1])
+	  for (ptr2 = ptr1; *ptr2; ptr2 ++)
+	    *ptr2 = *(ptr2 + 1);
+      }
+      if (*ptr1 != '\"')
+	goto error;
+      for (*ptr1++ = '\0'; isspace(*ptr1 & 255); *ptr1++ = '\0');
+
+      // device-location
+      if (*ptr1 == '\"')
+      {
+	for (ptr1 ++; *ptr1 && *ptr1 != '\"'; ptr1 ++)
+	{
+	  if (*ptr1 == '\\' && ptr1[1])
+	    for (ptr2 = ptr1; *ptr2; ptr2 ++)
+	      *ptr2 = *(ptr2 + 1);
+	}
+	if (*ptr1 != '\"')
+	  goto error;
+	*ptr1 = '\0';
+      }
+    }
+    else
+      device_id = NULL;
+
+    // Add device entry to list/submit (use list only to detect
+    // duplicates)
+
+    // Allocate memory for the device record...
+    if ((device = calloc(1, sizeof(pr_backend_device_t))) == NULL)
+    {
+      _prCUPSDevLog(devlog_data, PAPPL_LOGLEVEL_ERROR,
+		    "Ran out of memory allocating a device!");
+      goto nextline;
+    }
+
+    // Copy the strings over...
+    strncpy(device->device_class, dclass,
+	    sizeof(device->device_class) - 1);
+    strncpy(device->device_info, info,
+	    sizeof(device->device_info) - 1);
+    if (snprintf(device->device_uri, sizeof(device->device_uri),
+		 "cups:%s", uri) >= (int)sizeof(device->device_uri))
+    {
+      // A cut-off URI would point to another device
+      free(device);
+      goto error;
+    }
+
+    // Check whether we have a duplicate and if so, skip it
+    if (cupsArrayFind(devices, device))
+    {
+      _prCUPSDevLog(devlog_data, PAPPL_LOGLEVEL_DEBUG,
+		    "Duplicate device from backend '%s' skipped: %s (URI: %s Device ID: %s)",
+		    backend->name, info, device->device_uri,
+		    device_id);
+      free(device);
+    }
+    else
+    {
+      // Add new entry to the list
+      cupsArrayAdd(devices, device);
+
+      // If there is more than one backend, mark device info with
+      // with backend name
+      snprintf(buf, sizeof(buf), "%s%s%s%s", info,
+	       (num_backends > 1 ? " (" : ""),
+	       (num_backends > 1 ? backend->name : ""),
+	       (num_backends > 1 ? ")" : ""));
+      if (num_backends > 1)
+      {
+	// "info" can be long enough (it comes straight off a
+	// backend's discovery output) that the "(name)" suffix
+	// above got truncated away by snprintf() when it did
+	// not fit into "buf". Starting the scan at an offset
+	// derived from the untruncated strlen(info) can then
+	// point past the end of "buf" entirely, with nothing
+	// to stop the loop below from running off into
+	// unrelated memory looking for a ')' that was never
+	// written. Only walk the suffix if it is actually
+	// there, found by scanning backward from the end of
+	// the (always NUL-terminated) buffer we got back.
+	size_t buflen = strlen(buf);
+
+	if (buflen > 0 && buf[buflen - 1] == ')')
+	{
+	  char *close = buf + buflen - 1;
+	  char *open = close;
+
+	  while (open > buf && *open != '(')
+	    open --;
+	  if (*open == '(')
+	    for (ptr1 = open + 1; ptr1 < close; ptr1 ++)
+	      *ptr1 = toupper(*ptr1);
+	}
+      }
+
+      // Submit device info...
+      ret = (*cb)(buf, device->device_uri, device_id, data);
+      backend->count ++;
+      _prCUPSDevLog(devlog_data, PAPPL_LOGLEVEL_DEBUG,
+		    "Device from backend '%s' added to list of available devices: %s (URI: %s Device ID: %s)",
+		    backend->name, buf,
+		    device->device_uri, device_id);
+      if (ret)
+	// Callback returned "true", stop process here
+	return (true);
+    }
+
+    goto nextline;
+
+  error:
+    // Bad format; strip trailing newline and write an
+    // error message.
+    _prCUPSDevLog(devlog_data, PAPPL_LOGLEVEL_ERROR,
+		  "Bad line from '%s': %s",
+		  backend->name, line);
+
+  nextline:
+    // Move rest of the buffer content to the beginning of
+    // the buffer
+    backend->bytes -= (newline - backend->buf);
+    memmove(backend->buf, newline, backend->bytes);
+    backend->buf[backend->bytes] = '\0';
+  }
+
+  if (backend->bytes >= sizeof(backend->buf) - 1)
+  {
+    // The buffer is full but holds no complete line, drop it so that we
+    // can continue reading
+    _prCUPSDevLog(devlog_data, PAPPL_LOGLEVEL_ERROR,
+		  "Line from '%s' too long, dropped", backend->name);
+    backend->bytes  = 0;
+    backend->buf[0] = '\0';
+  }
+
+  return (false);
+}
+
+
+//
 // '_prCUPSDevList()' - List all devices which get discovered by the
 //                      CUPS backends in our specified CUPS backend
 //                      directory, taking into account include and
@@ -267,17 +519,9 @@ _prCUPSDevList(pappl_device_cb_t cb,
 		end_time;	// Ending time
   pr_backend_t  *backend;	// Current backend
   const char	*name;		// Name of process
-  char	        line[2048],	// Line from backend, for logging
-	        *newline,       // Where in the buffer starts the next line?
-	        *ptr1,		// Pointer into line
-	        *ptr2,		// Pointer into line
-	        *dclass,	// Device class
-	        *uri,		// Device URI
-	        *info,		// Device info
-	        *device_id;	// 1284 device ID
+  char	        *ptr1;		// Pointer into backend lists
   ssize_t       bytes;          // Bytes read from pipe
   int           nullfd;         // File descriptor for /dev/null
-  pr_backend_device_t *device;  // New device
 
   // Common arguments amd parameters for calling the CUPS backends in
   // discovery mode
@@ -490,207 +734,17 @@ _prCUPSDevList(pappl_device_cb_t cb,
 	    while ((bytes =
 		    read(backends[i].pipe,
 			 backends[i].buf + backends[i].bytes,
-			 sizeof(backends[i].buf) - backends[i].bytes)) > 0)
+			 sizeof(backends[i].buf) - 1 - backends[i].bytes)) > 0)
 	    {
 	      // Parse the output lines
-
-	      //
-	      // Each line is of the form:
-	      //
-	      //   class URI "make model" "name" ["1284 device ID"] ["location"]
-	      //
-
 	      backends[i].bytes += bytes;
-	      backends[i].buf[4095] = '\0';
-	      while ((newline = strchr(backends[i].buf, '\n')) != NULL)
+	      backends[i].buf[backends[i].bytes] = '\0';
+	      if (_prCUPSDevProcessOutput(&backends[i], num_backends, devices,
+					  cb, data, &devlog_data))
 	      {
-		// We have read at least one line
-		*newline = '\0';
-		newline ++;
-
-		// Save the line for logging
-		strncpy(line, backends[i].buf, sizeof(line) - 1);
-
-		// device-class
-		ptr1 = backends[i].buf;
-		for (dclass = ptr1; *ptr1; ptr1 ++)
-		  if (isspace(*ptr1 & 255))
-		    break;
-		while (isspace(*ptr1 & 255))
-		  *ptr1++ = '\0';
-
-		// device-uri
-		if (!*ptr1)
-		  goto error;
-		for (uri = ptr1; *ptr1; ptr1 ++)
-		  if (isspace(*ptr1 & 255))
-		    break;
-		while (isspace(*ptr1 & 255))
-		  *ptr1++ = '\0';
-
-		// Check whether we have discovered an actual device here
-		// and not something like
-		//
-		//    network socket "Unknown" "AppSocket/HP JetDirect"
-		//
-		if (!strchr(uri, ':'))
-		{
-		  _prCUPSDevLog(&devlog_data, PAPPL_LOGLEVEL_DEBUG,
-				"Non-device output line from '%s': %s",
-				backends[i].name, line);
-		  goto nextline;
-		}
-
-		// device-make-and-model
-		if (*ptr1 != '\"')
-		  goto error;
-		for (ptr1 ++; *ptr1 && *ptr1 != '\"'; ptr1 ++)
-		{
-		  if (*ptr1 == '\\' && ptr1[1])
-		    for (ptr2 = ptr1; *ptr2; ptr2 ++)
-		      *ptr2 = *(ptr2 + 1);
-		}
-		if (*ptr1 != '\"')
-		  goto error;
-		for (*ptr1++ = '\0'; isspace(*ptr1 & 255); *ptr1++ = '\0');
-
-		// device-info
-		if (*ptr1 != '\"')
-		  goto error;
-		for (ptr1 ++, info = ptr1; *ptr1 && *ptr1 != '\"'; ptr1 ++)
-		{
-		  if (*ptr1 == '\\' && ptr1[1])
-		    for (ptr2 = ptr1; *ptr2; ptr2 ++)
-		      *ptr2 = *(ptr2 + 1);
-		}
-		if (*ptr1 != '\"')
-		  goto error;
-		for (*ptr1++ = '\0'; isspace(*ptr1 & 255); *ptr1++ = '\0');
-
-		// device-id
-		if (*ptr1 == '\"')
-	        {
-		  for (ptr1 ++, device_id = ptr1; *ptr1 && *ptr1 != '\"';
-		       ptr1 ++)
-		  {
-		    if (*ptr1 == '\\' && ptr1[1])
-		      for (ptr2 = ptr1; *ptr2; ptr2 ++)
-			*ptr2 = *(ptr2 + 1);
-		  }
-		  if (*ptr1 != '\"')
-		    goto error;
-		  for (*ptr1++ = '\0'; isspace(*ptr1 & 255); *ptr1++ = '\0');
-
-		  // device-location
-		  if (*ptr1 == '\"')
-		  {
-		    for (ptr1 ++; *ptr1 && *ptr1 != '\"'; ptr1 ++)
-		    {
-		      if (*ptr1 == '\\' && ptr1[1])
-			for (ptr2 = ptr1; *ptr2; ptr2 ++)
-			  *ptr2 = *(ptr2 + 1);
-		    }
-		    if (*ptr1 != '\"')
-		      goto error;
-		    *ptr1 = '\0';
-		  }
-		}
-		else
-		  device_id = NULL;
-
-		// Add device entry to list/submit (use list only to detect
-		// duplicates)
-
-		// Allocate memory for the device record...
-		if ((device = calloc(1, sizeof(pr_backend_device_t))) == NULL)
-		{
-		  _prCUPSDevLog(&devlog_data, PAPPL_LOGLEVEL_ERROR,
-				"Ran out of memory allocating a device!");
-		  goto nextline;
-		}
-
-		// Copy the strings over...
-		strncpy(device->device_class, dclass,
-			sizeof(device->device_class) - 1);
-		strncpy(device->device_info, info,
-			sizeof(device->device_info) - 1);
-		snprintf(device->device_uri, sizeof(device->device_uri),
-			 "cups:%s", uri);
-
-		// Check whether we have a duplicate and if so, skip it
-		if (cupsArrayFind(devices, device))
-		{
-		  _prCUPSDevLog(&devlog_data, PAPPL_LOGLEVEL_DEBUG,
-				"Duplicate device from backend '%s' skipped: %s (URI: %s Device ID: %s)",
-				backends[i].name, info, device->device_uri,
-				device_id);
-		  free(device);
-		}
-		else
-		{
-		  // Add new entry to the list
-		  cupsArrayAdd(devices, device);
-
-		  // If there is more than one backend, mark device info with
-		  // with backend name
-		  snprintf(buf, sizeof(buf), "%s%s%s%s", info,
-			   (num_backends > 1 ? " (" : ""),
-			   (num_backends > 1 ? backends[i].name : ""),
-			   (num_backends > 1 ? ")" : ""));
-		  if (num_backends > 1)
-		  {
-		    // "info" can be long enough (it comes straight off a
-		    // backend's discovery output) that the "(name)" suffix
-		    // above got truncated away by snprintf() when it did
-		    // not fit into "buf". Starting the scan at an offset
-		    // derived from the untruncated strlen(info) can then
-		    // point past the end of "buf" entirely, with nothing
-		    // to stop the loop below from running off into
-		    // unrelated memory looking for a ')' that was never
-		    // written. Only walk the suffix if it is actually
-		    // there, found by scanning backward from the end of
-		    // the (always NUL-terminated) buffer we got back.
-		    size_t buflen = strlen(buf);
-
-		    if (buflen > 0 && buf[buflen - 1] == ')')
-		    {
-		      char *close = buf + buflen - 1;
-		      char *open = close;
-
-		      while (open > buf && *open != '(')
-			open --;
-		      if (*open == '(')
-			for (ptr1 = open + 1; ptr1 < close; ptr1 ++)
-			  *ptr1 = toupper(*ptr1);
-		    }
-		  }
-
-		  // Submit device info...
-		  ret = (*cb)(buf, device->device_uri, device_id, data);
-		  backends[i].count ++;
-		  _prCUPSDevLog(&devlog_data, PAPPL_LOGLEVEL_DEBUG,
-				"Device from backend '%s' added to list of available devices: %s (URI: %s Device ID: %s)",
-				backends[i].name, buf,
-				device->device_uri, device_id);
-		  if (ret)
-		    // Callback returned "true", stop process here
-		    goto stop_process;
-		}
-
-		goto nextline;
-
-	      error:
-		// Bad format; strip trailing newline and write an
-		// error message.
-		_prCUPSDevLog(&devlog_data, PAPPL_LOGLEVEL_ERROR,
-			      "Bad line from '%s': %s",
-			      backends[i].name, line);
-
-	      nextline:
-		// Move rest of the buffer content to the beginning of
-		// the buffer
-		backends[i].bytes -= (newline - backends[i].buf);
-	        memmove(backends[i].buf, newline, backends[i].bytes);
+		// Callback returned "true", stop process here
+		ret = true;
+		goto stop_process;
 	      }
 	    }
 	    if (bytes == 0)
