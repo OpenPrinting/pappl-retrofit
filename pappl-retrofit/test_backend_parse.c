@@ -30,14 +30,15 @@
 //                             into a static helper would let us cover it
 //                             here.
 //
-//    _prCUPSDevLog()        — depends on a live pappl_system_t and PAPPL's
-//                             internal log dispatcher; not hermetic.
+//    _prCUPSDevLog()        — logs to a live pappl_system_t except for
+//                             errors, which go to the device error
+//                             callback (covered in G4).
 //
 //    _prCUPSDevOpen/Close/Read/Write/Status/ID, _prCUPSDevLaunchBackend,
 //    _prCUPSDevStopBackend, _prCUPSSigchldSigAction — all require real
 //    backend processes and PAPPL device objects.
 //
-//  Test groups in this file (3 groups, 15 assertions):
+//  Test groups in this file (4 groups, 16 assertions):
 //
 //    G1 (T01-T02) ─ _prDummyDevice
 //                   The "do-nothing" callback that papplDeviceList() uses
@@ -66,6 +67,12 @@
 //                   info but different class → class tier; identical
 //                   info and class but different URI → URI tier; and
 //                   the case-insensitive guarantee at every tier.
+//
+//    G4 (T16)     ─ _prCUPSDevLog
+//                   Errors of a backend go to the error callback which
+//                   papplDeviceList() got, with the callback data and the
+//                   message in the order of the PAPPL version (PAPPL 2.x
+//                   passes the data first).
 //
 //  Hermetic guarantees:
 //    - No subprocess, no socket, no filesystem (apart from stdout/stderr
@@ -111,6 +118,27 @@ mkdev(pr_backend_device_t *d,
   strncpy(d->device_class, cls, sizeof(d->device_class) - 1);
   strncpy(d->device_info,  info, sizeof(d->device_info)  - 1);
   strncpy(d->device_uri,   uri,  sizeof(d->device_uri)   - 1);
+}
+
+
+// ==========================================================================
+//  Helper: device error callback, with the argument order of the PAPPL
+//  version we are built against, recording what it got.
+// ==========================================================================
+static char log_error_message[256];	// Last message
+static void *log_error_data = NULL;	// Last callback data
+
+static void
+#ifdef HAVE_PAPPL1
+log_error_cb(const char *message,
+             void       *data)
+#else
+log_error_cb(void       *data,
+             const char *message)
+#endif // HAVE_PAPPL1
+{
+  snprintf(log_error_message, sizeof(log_error_message), "%s", message);
+  log_error_data = data;
 }
 
 
@@ -393,6 +421,30 @@ main(void)
                    "diff=%d normaliser=%d", diff, want);
   }
 
+
+  // ========================================================================
+  //  GROUP 4 — _prCUPSDevLog
+  // ========================================================================
+
+  // ----------------------------------------------------------------------
+  //  T16 — An error gets to the error callback with its data, not mixed
+  //  up.  The data is a string so that a mix-up shows in the message
+  //  instead of crashing the test.
+  // ----------------------------------------------------------------------
+  testBegin("T16: backend errors go to the error callback");
+  {
+    static char           err_data[] = "callback data";
+    pr_cups_devlog_data_t devlog;
+
+    memset(&devlog, 0, sizeof(devlog));
+    devlog.err_cb   = log_error_cb;
+    devlog.err_data = err_data;
+    _prCUPSDevLog(&devlog, CF_LOGLEVEL_ERROR, "Backend %s failed", "snmp");
+    testEndMessage(log_error_data == err_data &&
+                   !strcmp(log_error_message, "Backend snmp failed"),
+                   "message=\"%s\" data %s", log_error_message,
+                   log_error_data == err_data ? "OK" : "wrong");
+  }
 
   // ========================================================================
   //  Suite epilogue.  The test-internal.h framework sets the global

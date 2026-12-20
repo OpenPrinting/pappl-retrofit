@@ -123,7 +123,12 @@ _prCUPSDevLog(void *data,
     case CF_LOGLEVEL_ERROR:
     case CF_LOGLEVEL_FATAL:
         if (devlog_data->err_cb)
+#ifdef HAVE_PAPPL1
 	  (*(devlog_data->err_cb))(buffer, devlog_data->err_data);
+#else
+	  // PAPPL 2.x passes the callback data first
+	  (*(devlog_data->err_cb))(devlog_data->err_data, buffer);
+#endif // HAVE_PAPPL1
 	else
 	  papplLog(devlog_data->system, level, "%s", buffer);
 	break;
