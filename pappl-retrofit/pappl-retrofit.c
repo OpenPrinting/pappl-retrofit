@@ -75,6 +75,7 @@ prRetroFitPrinterApp(pr_printer_app_config_t *printer_app_config,
   memset(&global_data, 0, sizeof(global_data));
   global_data.config = printer_app_config;
   pthread_mutex_init(&global_data.temp_ppd_mutex, NULL);
+  pthread_mutex_init(&global_data.update_mutex, NULL);
   global_data.temp_ppd_files =
     cupsArrayNew(_prCompareStrings, NULL, NULL, 0, NULL, _prFreeString);
 
@@ -103,6 +104,7 @@ prRetroFitPrinterApp(pr_printer_app_config_t *printer_app_config,
     cupsArrayDelete(global_data.temp_ppd_files);
   }
   pthread_mutex_destroy(&global_data.temp_ppd_mutex);
+  pthread_mutex_destroy(&global_data.update_mutex);
 
   // Clean up
   cupsArrayDelete(global_data.config->spooling_conversions);
@@ -3868,6 +3870,13 @@ _prPrinterUpdateForInstallableOptions(
   // Get system...
   system = papplPrinterGetSystem(printer);
 
+  // PAPPL calls the status callback without lock, so several threads can
+  // get here at once. Serialize the update and re-read the driver data,
+  // as another thread may have updated (and freed the strings of) the
+  // copy we got passed.
+  pthread_mutex_lock(&extension->global_data->update_mutex);
+  papplPrinterGetDriverData(printer, &driver_data);
+
   papplLogPrinter(printer, PAPPL_LOGLEVEL_DEBUG,
 		  "Updating printer's driver data and attributes to the installable accessories settings.");
   buf2[0] = '\0';
@@ -3982,6 +3991,8 @@ _prPrinterUpdateForInstallableOptions(
     ippDelete(driver_attrs);
     ippDelete(vendor_attrs);
   }
+
+  pthread_mutex_unlock(&extension->global_data->update_mutex);
 }
 
 
