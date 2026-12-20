@@ -2153,9 +2153,6 @@ _prDriverSetup(
   {
     if (!update)
       choice = ppdFindMarkedChoice(ppd, pc->source_option);
-    else
-      for (i = 0; i < driver_data->num_source; i ++)
-	free((char *)(driver_data->source[i]));
     def_source = NULL;
     papplLog(system, PAPPL_LOGLEVEL_DEBUG,
 	     "Media source entries:");
@@ -2207,9 +2204,6 @@ _prDriverSetup(
   {
     if (!update)
       choice = ppdFindMarkedChoice(ppd, "MediaType");
-    else
-      for (i = 0; i < driver_data->num_type; i ++)
-	free((char *)(driver_data->type[i]));
     def_type = NULL;
     papplLog(system, PAPPL_LOGLEVEL_DEBUG,
 	     "Media type entries:");
@@ -2291,9 +2285,6 @@ _prDriverSetup(
 	 (choice = ppdFindChoice(option, val)) == NULL))
       choice = ppdFindMarkedChoice(ppd, "PageSize");
   }
-  else
-    for (i = 0; i < driver_data->num_media; i ++)
-      free((char *)(driver_data->media[i]));
   def_media = NULL;
   j = 0;
 
@@ -2649,11 +2640,7 @@ _prDriverSetup(
     if (!update)
       choice = ppdFindMarkedChoice(ppd, "OutputBin");
     else
-    {
       def_bin = strdup(driver_data->bin[driver_data->bin_default]);
-      for (i = 0; i < driver_data->num_bin; i ++)
-	free((char *)(driver_data->bin[i]));
-    }
     driver_data->bin_default = 0;
     for (i = 0, j = 0, pwg_map = pc->bins;
 	 i < count && j < PAPPL_MAX_BIN;
@@ -2701,11 +2688,8 @@ _prDriverSetup(
   // Clean up old option lists on update
   if (update)
     for (i = 0; i < driver_data->num_vendor && i < PAPPL_MAX_VENDOR; i ++)
-    {
-      free((char *)(driver_data->vendor[i]));
       if (extension->vendor_ppd_options[i])
 	free((char *)(extension->vendor_ppd_options[i]));
-    }
 
   // Go through all the options of the PPD file
   driver_data->num_vendor = 0;
@@ -3859,6 +3843,7 @@ _prPrinterUpdateForInstallableOptions(
                          *vendor_attrs;
   ipp_attribute_t        *attr;
   char                   buf1[1024], buf2[4096];
+  pappl_pr_driver_data_t old_data;      // Driver data before the update
   pr_driver_extension_t  *extension =
     (pr_driver_extension_t *)driver_data.extension;
 
@@ -3955,6 +3940,10 @@ _prPrinterUpdateForInstallableOptions(
     // settings
     driver_attrs = papplPrinterGetDriverAttributes(printer);
 
+    // The printer's attributes still point to the old strings, keep them
+    // until the new driver data is set
+    old_data = driver_data;
+
     // Update the driver data to correspond with the printer hardware
     // accessory configuration ("Installable Options" in the PPD)
     _prDriverSetup(system, NULL, NULL, NULL, &driver_data, &driver_attrs,
@@ -3984,12 +3973,24 @@ _prPrinterUpdateForInstallableOptions(
 			driver_data.vendor[i]);
     }
 
-    // Save the updated driver data back to the printer
-    papplPrinterSetDriverData(printer, &driver_data, vendor_attrs);
+    // Save the updated driver data back to the printer, if this fails,
+    // the printer keeps the old strings and we free the new ones
+    if (!papplPrinterSetDriverData(printer, &driver_data, vendor_attrs))
+      old_data = driver_data;
 
     // Clean up
     ippDelete(driver_attrs);
     ippDelete(vendor_attrs);
+    for (i = 0; i < old_data.num_source; i ++)
+      free((char *)(old_data.source[i]));
+    for (i = 0; i < old_data.num_type; i ++)
+      free((char *)(old_data.type[i]));
+    for (i = 0; i < old_data.num_media; i ++)
+      free((char *)(old_data.media[i]));
+    for (i = 0; i < old_data.num_bin; i ++)
+      free((char *)(old_data.bin[i]));
+    for (i = 0; i < old_data.num_vendor && i < PAPPL_MAX_VENDOR; i ++)
+      free((char *)(old_data.vendor[i]));
   }
 
   pthread_mutex_unlock(&extension->global_data->update_mutex);
