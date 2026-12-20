@@ -137,6 +137,8 @@ struct pr_printer_app_global_data_s
   cups_array_t            *temp_ppd_files; // List of temporary PPD files
                                            // created for active printers
   pthread_mutex_t         temp_ppd_mutex;  // Mutex for temp_ppd_files
+  pthread_mutex_t         update_mutex;    // Mutex for updating driver data
+                                           // to installable accessories
   // Directories for auxiliary files and components
   char              state_dir[1024];     // State/config file directory,
                                          // customizable via STATE_DIR
