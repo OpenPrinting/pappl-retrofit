@@ -3647,6 +3647,20 @@ _prPollDeviceOptionDefaults(
       for (k = 0; k < 100; k ++)
       {
 	//
+	// No room left for the rest of the line? Then it is no valid
+	// answer, do not wait for more data which cannot be read...
+	//
+
+	if (bufptr >= buf + sizeof(buf) - 1)
+	{
+	  papplLogPrinter(printer, PAPPL_LOGLEVEL_WARN,
+			  "Answer to query for option %s too long",
+			  option->keyword);
+	  status = 1;
+	  break;
+	}
+
+	//
 	// Read answer from device ...
 	//
 
