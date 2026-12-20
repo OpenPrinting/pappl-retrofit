@@ -34,7 +34,7 @@
 //    _prCUPSDevStopBackend, _prCUPSSigchldSigAction — all require real
 //    backend processes and PAPPL device objects.
 //
-//  Test groups in this file (5 groups, 20 assertions):
+//  Test groups in this file (5 groups, 21 assertions):
 //
 //    G1 (T01-T02) ─ _prDummyDevice
 //                   The "do-nothing" callback that papplDeviceList() uses
@@ -70,12 +70,13 @@
 //                   message in the order of the PAPPL version (PAPPL 2.x
 //                   passes the data first).
 //
-//    G5 (T17-T20) ─ _prCUPSDevProcessOutput
+//    G5 (T17-T21) ─ _prCUPSDevProcessOutput
 //                   Line parser for backend discovery output, fed in
 //                   chunks like read() returns them: a complete line,
 //                   a line split across reads (must not pick up old
 //                   buffer contents), a line longer than the buffer
-//                   (dropped, parsing continues) and escaped quotes.
+//                   (dropped, parsing continues), escaped quotes and
+//                   devices with an empty device info.
 //
 //  Hermetic guarantees:
 //    - No subprocess, no socket, no filesystem (apart from stdout/stderr
@@ -617,6 +618,18 @@ main(void)
     testEndMessage(r.num_devices == 1 &&
                    !strcmp(r.info, "The \"Big\" Printer"),
                    "devices=%d info=\"%s\"", r.num_devices, r.info);
+
+    // cfIEEE1284NormalizeMakeModel() returns NULL for an empty device
+    // info (libcupsfilters 2.1 and later), which the comparator passed
+    // on to strcasecmp()
+    testBegin("T21: a device with an empty device info is compared");
+    feed_reset(&backend, &devices, &devlog, &r);
+    feed(&backend, devices, &devlog, &r,
+         "network socket://10.0.0.3 \"Make Model\" \"\"\n"
+         "network socket://10.0.0.4 \"Make Model\" \"\"\n"
+         "network socket://10.0.0.3 \"Make Model\" \"\"\n");
+    testEndMessage(r.num_devices == 2,
+                   "devices=%d", r.num_devices);
 
     cupsArrayDelete(devices);
   }
