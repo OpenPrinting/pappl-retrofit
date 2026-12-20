@@ -76,12 +76,14 @@ EXTRA_DIST += \
 #
 check_PROGRAMS = \
 	test_backend_parse \
+	test_option_poll \
 	test_child_log \
 	test_ascii85 \
 	test_devid_match \
 	test_public_api_abi
 TESTS = \
 	test_backend_parse \
+	test_option_poll \
 	test_child_log \
 	test_ascii85 \
 	test_devid_match \
@@ -100,6 +102,21 @@ test_backend_parse_LDADD = \
 	$(PPD_LIBS) \
 	$(PAPPL_LIBS)
 test_backend_parse_CFLAGS = \
+	-I$(srcdir) \
+	-I$(srcdir)/pappl-retrofit/ \
+	$(CUPS_CFLAGS) \
+	$(CUPSFILTERS_CFLAGS) \
+	$(PPD_CFLAGS) \
+	$(PAPPL_CFLAGS)
+
+test_option_poll_SOURCES = pappl-retrofit/test_option_poll.c
+test_option_poll_LDADD = \
+	libpappl-retrofit.la \
+	$(CUPS_LIBS) \
+	$(CUPSFILTERS_LIBS) \
+	$(PPD_LIBS) \
+	$(PAPPL_LIBS)
+test_option_poll_CFLAGS = \
 	-I$(srcdir) \
 	-I$(srcdir)/pappl-retrofit/ \
 	$(CUPS_CFLAGS) \

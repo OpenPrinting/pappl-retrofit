@@ -3692,13 +3692,13 @@ _prPollDeviceOptionDefaults(
 
 	bytes = bufptr - buf;
 
-	for (bufptr --; bufptr >= buf; bufptr --)
-	  if (isspace(*bufptr & 255) || iscntrl(*bufptr & 255))
-	    *bufptr = '\0';
-	  else
-	    break;
+	while (bufptr > buf &&
+	       (isspace(bufptr[-1] & 255) || iscntrl(bufptr[-1] & 255)))
+	  *(--bufptr) = '\0';
 
-	for (bufptr = buf; isspace(*bufptr & 255) || iscntrl(*bufptr & 255);
+	// Stop at the end of the string, iscntrl() is true for '\0'
+	for (bufptr = buf;
+	     *bufptr && (isspace(*bufptr & 255) || iscntrl(*bufptr & 255));
 	     bufptr ++);
 
 	if (bufptr > buf)
