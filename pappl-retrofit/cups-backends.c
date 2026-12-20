@@ -147,25 +147,29 @@ _prCUPSCompareDevices(pr_backend_device_t *d0,// I - First device
 		      pr_backend_device_t *d1)// I - Second device
 {
   char          buf0[1024], buf1[1024]; // Buffers for normalizing strings
+  const char	*info0, *info1;		// Normalized device info strings
   int		diff;			// Difference between strings
+  const cf_ieee1284_normalize_modes_t mode =
+		CF_IEEE1284_NORMALIZE_COMPARE |
+		CF_IEEE1284_NORMALIZE_LOWERCASE |
+		CF_IEEE1284_NORMALIZE_SEPARATOR_SPACE |
+		CF_IEEE1284_NORMALIZE_PAD_NUMBERS;
+					// Normalization mode
 
+
+  // cfIEEE1284NormalizeMakeModel() returns NULL if nothing is left of
+  // the string, e. g. when a backend reports an empty device info
+  if ((info0 = cfIEEE1284NormalizeMakeModel(d0->device_info, NULL, mode,
+					    NULL, buf0, sizeof(buf0),
+					    NULL, NULL, NULL)) == NULL)
+    info0 = "";
+  if ((info1 = cfIEEE1284NormalizeMakeModel(d1->device_info, NULL, mode,
+					    NULL, buf1, sizeof(buf1),
+					    NULL, NULL, NULL)) == NULL)
+    info1 = "";
 
   // Sort devices by device-info, device-class, and device-uri...
-  if ((diff =
-       strcasecmp(cfIEEE1284NormalizeMakeModel(d0->device_info, NULL,
-					 CF_IEEE1284_NORMALIZE_COMPARE |
-					 CF_IEEE1284_NORMALIZE_LOWERCASE |
-					 CF_IEEE1284_NORMALIZE_SEPARATOR_SPACE |
-					 CF_IEEE1284_NORMALIZE_PAD_NUMBERS,
-					 NULL, buf0, sizeof(buf0),
-					 NULL, NULL, NULL),
-		  cfIEEE1284NormalizeMakeModel(d1->device_info, NULL,
-					 CF_IEEE1284_NORMALIZE_COMPARE |
-					 CF_IEEE1284_NORMALIZE_LOWERCASE |
-					 CF_IEEE1284_NORMALIZE_SEPARATOR_SPACE |
-					 CF_IEEE1284_NORMALIZE_PAD_NUMBERS,
-					 NULL, buf1, sizeof(buf1),
-					 NULL, NULL, NULL))) != 0)
+  if ((diff = strcasecmp(info0, info1)) != 0)
     return (diff);
   else if ((diff = strcasecmp(d0->device_class, d1->device_class)) != 0)
     return (diff);
