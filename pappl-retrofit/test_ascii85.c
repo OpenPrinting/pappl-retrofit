@@ -10,6 +10,7 @@
 //  Public surface exercised:
 //
 //    void _prASCII85(FILE *outputfp,
+//                    pr_job_data_t *job_data,
 //                    const unsigned char *data,
 //                    int  length,
 //                    int  last_data);
@@ -30,14 +31,16 @@
 //  WHY THE STATIC STATE MATTERS:
 //
 //    The encoder is stateful: it carries up to 3 leftover bytes
-//    between calls inside file-static `remaining[3]`/`num_remaining`
+//    between calls in the job data (`ascii85_remaining[3]`/
+//    `ascii85_num_remaining`)
 //    so that callers can feed data in arbitrarily-sized chunks (see
 //    the function header comment in print-job.c:28-39).  It also
-//    keeps a static column counter `col` for the 75-char line wrap.
+//    keeps a column counter (`ascii85_col`) for the 75-char line wrap.
+//    All tests share the job data below.
 //    Both are reset to 0 only when last_data != 0.
 //
 //    Every test below therefore ENDS with a flush call
-//      _prASCII85(fp, NULL, 0, 1);
+//      _prASCII85(fp, &job_data, NULL, 0, 1);
 //    so the next test starts from a known column-0, no-remainder
 //    state.  Tests that intentionally probe accumulation across
 //    multiple calls do this in the same block before flushing.
@@ -76,6 +79,9 @@
 #include <string.h>
 
 
+static pr_job_data_t job_data;	// Encoder state shared by all tests
+
+
 // ==========================================================================
 //  Helper: encode-and-capture.  Calls _prASCII85() on a single buffer
 //  with the supplied last_data flag, rewinds the tmpfile, slurps the
@@ -96,7 +102,7 @@ encode_one(const unsigned char *in, int len, int last,
   if (!fp)
     return 0;
 
-  _prASCII85(fp, in, len, last);
+  _prASCII85(fp, &job_data, in, len, last);
 
   rewind(fp);
   size_t n = fread(out_buf, 1, cap, fp);
@@ -119,7 +125,7 @@ reset_state(void)
 {
   FILE *fp = tmpfile();
   if (!fp) return;
-  _prASCII85(fp, NULL, 0, 1);
+  _prASCII85(fp, &job_data, NULL, 0, 1);
   fclose(fp);
 }
 
@@ -345,9 +351,9 @@ main(void)
     {
       const unsigned char part1[1] = { 'M' };
       const unsigned char part2[3] = { 'a', 'n', '.' };
-      _prASCII85(fp, part1, 1, 0);   // 1 byte → goes to remaining[]
-      _prASCII85(fp, part2, 3, 0);   // 3 bytes → completes the group
-      _prASCII85(fp, NULL,  0, 1);   // flush → "~>\n"
+      _prASCII85(fp, &job_data, part1, 1, 0);   // 1 byte → goes to remaining[]
+      _prASCII85(fp, &job_data, part2, 3, 0);   // 3 bytes → completes the group
+      _prASCII85(fp, &job_data, NULL,  0, 1);   // flush → "~>\n"
       rewind(fp);
       n = fread(buf, 1, sizeof(buf), fp);
       buf[n < sizeof(buf) ? n : sizeof(buf) - 1] = '\0';
@@ -370,9 +376,9 @@ main(void)
     {
       const unsigned char part1[2] = { 'M', 'a' };
       const unsigned char part2[2] = { 'n', '.' };
-      _prASCII85(fp, part1, 2, 0);
-      _prASCII85(fp, part2, 2, 0);
-      _prASCII85(fp, NULL,  0, 1);
+      _prASCII85(fp, &job_data, part1, 2, 0);
+      _prASCII85(fp, &job_data, part2, 2, 0);
+      _prASCII85(fp, &job_data, NULL,  0, 1);
       rewind(fp);
       n = fread(buf, 1, sizeof(buf), fp);
       buf[n < sizeof(buf) ? n : sizeof(buf) - 1] = '\0';
@@ -482,8 +488,8 @@ main(void)
     if (junk)
     {
       const unsigned char three[3] = { 'X', 'Y', 'Z' };
-      _prASCII85(junk, three, 3, 0);
-      _prASCII85(junk, NULL,  0, 1);
+      _prASCII85(junk, &job_data, three, 3, 0);
+      _prASCII85(junk, &job_data, NULL,  0, 1);
       fclose(junk);
     }
     // Now do a clean encode and compare against the canonical

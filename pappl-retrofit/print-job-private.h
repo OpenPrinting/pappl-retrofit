@@ -75,6 +75,11 @@ typedef struct pr_job_data_s		// Job data
                                         // device
   int                   line_count;     // Raster lines actually received for
                                         // this page
+  int                   ascii85_col;    // ASCII85 encoder: Current column
+  unsigned char         ascii85_remaining[3]; // ASCII85 encoder: Bytes
+                                        // held for the next call
+  unsigned int          ascii85_num_remaining; // ASCII85 encoder: Number
+                                        // of held bytes
   void                  *data;          // Job-type-specific data
   pr_printer_app_global_data_t *global_data; // Global data
 } pr_job_data_t;
@@ -84,8 +89,8 @@ typedef struct pr_job_data_s		// Job data
 // Functions...
 //
 
-extern void   _prASCII85(FILE *outputfp, const unsigned char *data, int length,
-			 int last_data);
+extern void   _prASCII85(FILE *outputfp, pr_job_data_t *job_data,
+			 const unsigned char *data, int length, int last_data);
 extern pappl_content_t _prGetFileContentType(pappl_job_t *job);
 extern pr_job_data_t *_prCreateJobData(pappl_job_t *job,
 					 pappl_pr_options_t *job_options);
