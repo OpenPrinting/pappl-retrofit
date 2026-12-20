@@ -29,6 +29,8 @@
 //          is skipped, without reading beyond the end of the buffer.
 //    T04 ─ A blank line does not make old buffer contents count as the
 //          answer.
+//    T05 ─ An answer longer than the read buffer is dropped without
+//          trying to read into the full buffer.
 //
 
 #include "test-internal.h"
@@ -95,6 +97,7 @@ static const char * const test_ppd =
 
 static const char * const *answers = NULL;
 static int                answer_num = 0;
+static int                empty_reads = 0;	// Reads with no room
 
 
 static bool
@@ -127,6 +130,9 @@ test_read(pappl_device_t *device, void *buffer, size_t bytes)
 
 
   (void)device;
+
+  if (bytes == 0)
+    empty_reads ++;
 
   // When the test's answers are used up the printer does not know the
   // option, this ends the query of each further option
@@ -177,8 +183,9 @@ poll_defaults(pappl_printer_t    *printer,	// I - Printer
   const char    *val;			// Value of the option
 
 
-  answers    = replies;
-  answer_num = 0;
+  answers     = replies;
+  answer_num  = 0;
+  empty_reads = 0;
 
   num_defaults = _prPollDeviceOptionDefaults(printer, false, &defaults);
   if ((val = cupsGetOption(option, num_defaults, defaults)) != NULL)
@@ -203,7 +210,8 @@ main(void)
   };
   char            ppdfile[256],		// PPD file
                   spooldir[256],	// Spool directory
-                  blank[1024];		// Buffer-filling blank answer
+                  blank[1024],		// Buffer-filling blank answer
+                  longline[1100];	// Answer longer than the buffer
   int             fd;			// File descriptor
   FILE            *fp;			// PPD file
   cups_array_t    *stream_formats;	// Stream formats
@@ -282,6 +290,15 @@ main(void)
   val = poll_defaults(printer, "XNone",
 	     (const char * const []){ "Letter\n", "\n", "One\n", NULL });
   testEndMessage(!strcmp(val, "One"), "XNone=%s", val);
+
+  testBegin("T05: an answer longer than the buffer is dropped");
+  memset(longline, 'x', sizeof(longline) - 1);
+  longline[sizeof(longline) - 1] = '\0';
+  val = poll_defaults(printer, "PageSize",
+		      (const char * const []){ longline, "A4\n", NULL });
+  testEndMessage(!strcmp(val, "(none)") && empty_reads == 0,
+		 "PageSize=%s, %d reads into the full buffer", val,
+		 empty_reads);
 
   papplPrinterDelete(printer);
   papplSystemDelete(global_data.system);
