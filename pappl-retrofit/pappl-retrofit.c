@@ -1443,12 +1443,21 @@ _prDriverSetup(
     }
 
     papplLog(system, PAPPL_LOGLEVEL_DEBUG,
-	     "Using PPD %s: %s", ppd_path->ppd_path, ppd->nickname);
+	     "Using PPD %s: %s", ppd_path->ppd_path,
+	     ppd->nickname ? ppd->nickname : "(no NickName)");
 
     ppdMarkDefaults(ppd);
 
-    if ((pc = ppdCacheCreateWithPPD(ppd)) != NULL)
-      ppd->cache = pc;
+    if ((pc = ppdCacheCreateWithPPD(ppd)) == NULL)
+    {
+      // The rest of the driver setup cannot do without the PPD cache
+      papplLog(system, PAPPL_LOGLEVEL_ERROR,
+	       "PPD %s: Unable to create the PPD cache, PPD file not usable.",
+	       ppd_path->ppd_path);
+      ppdClose(ppd);
+      return (false);
+    }
+    ppd->cache = pc;
 
     if (pc)
     {
@@ -1529,9 +1538,11 @@ _prDriverSetup(
     driver_data->format             = "application/vnd.printer-specific";
     driver_data->orient_default     = IPP_ORIENT_NONE;
 
-    // Make and model
+    // Make and model, a PPD file does not need to have a *NickName
     strncpy(driver_data->make_and_model,
-	    ppd->nickname,
+	    ppd->nickname ? ppd->nickname :
+	    (ppd->modelname ? ppd->modelname :
+	     search_ppd_path.driver_name),
 	    sizeof(driver_data->make_and_model) - 1);
 
     // In case of a PPD for a PostScript printer is a filter defined
