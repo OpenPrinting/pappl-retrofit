@@ -726,6 +726,15 @@ _prCreateJobData(pappl_job_t *job,
 	 (def_attr == NULL ||
 	  ippGetValueTag(attr) != ippGetValueTag(def_attr))))
       attr = def_attr;
+    else if (ippGetValueTag(attr) == IPP_TAG_INTEGER)
+    {
+      // Only accept integer values in the supported range
+      snprintf(buf, sizeof(buf), "%s-supported", driver_data.vendor[i]);
+      if (!ippContainsInteger(ippFindAttribute(driver_attrs, buf,
+					       IPP_TAG_RANGE),
+			      ippGetInteger(attr, 0)))
+	attr = def_attr;
+    }
 
     choicestr = NULL;
     if (attr)
