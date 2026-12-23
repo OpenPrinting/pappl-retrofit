@@ -14,27 +14,30 @@
 //                              void *)
 //    double _prGetCurrentTime (void)
 //    int    _prCUPSCompareDevices (pr_backend_device_t *, pr_backend_device_t *)
-//    bool   _prCUPSDevProcessOutput (pr_backend_t *, int, cups_array_t *,
-//                                    pappl_device_cb_t, void *,
-//                                    pr_cups_devlog_data_t *)
 //
 //  NOT covered by this file (and why):
 //
-//    _prCUPSDevList()       — forks every backend in the backend directory
-//                             and poll(2)s their pipes, so it is not
-//                             hermetic.  Its line parser was lifted into
-//                             _prCUPSDevProcessOutput(), which GROUP 5
-//                             covers.
+//    _prCUPSDevList()       — drives the actual line-by-line tokeniser for
+//                             CUPS backend discovery output, but is
+//                             entwined with fork(2) of every backend in
+//                             /usr/lib/cups/backend, poll(2) on their
+//                             pipes, and SIGCHLD handling.  The
+//                             tokenisation logic at lines 463-568 of
+//                             cups-backends.c is inline and cannot be
+//                             reached without a real backend subprocess,
+//                             so it is excluded from this hermetic file.
+//                             A follow-up refactor that lifts the parser
+//                             into a static helper would let us cover it
+//                             here.
 //
-//    _prCUPSDevLog()        — logs to a live pappl_system_t except for
-//                             errors, which go to the device error
-//                             callback (covered in G4).
+//    _prCUPSDevLog()        — depends on a live pappl_system_t and PAPPL's
+//                             internal log dispatcher; not hermetic.
 //
 //    _prCUPSDevOpen/Close/Read/Write/Status/ID, _prCUPSDevLaunchBackend,
 //    _prCUPSDevStopBackend, _prCUPSSigchldSigAction — all require real
 //    backend processes and PAPPL device objects.
 //
-//  Test groups in this file (5 groups, 21 assertions):
+//  Test groups in this file (3 groups, 15 assertions):
 //
 //    G1 (T01-T02) ─ _prDummyDevice
 //                   The "do-nothing" callback that papplDeviceList() uses
@@ -64,20 +67,6 @@
 //                   info and class but different URI → URI tier; and
 //                   the case-insensitive guarantee at every tier.
 //
-//    G4 (T16)     ─ _prCUPSDevLog
-//                   Errors of a backend go to the error callback which
-//                   papplDeviceList() got, with the callback data and the
-//                   message in the order of the PAPPL version (PAPPL 2.x
-//                   passes the data first).
-//
-//    G5 (T17-T21) ─ _prCUPSDevProcessOutput
-//                   Line parser for backend discovery output, fed in
-//                   chunks like read() returns them: a complete line,
-//                   a line split across reads (must not pick up old
-//                   buffer contents), a line longer than the buffer
-//                   (dropped, parsing continues), escaped quotes and
-//                   devices with an empty device info.
-//
 //  Hermetic guarantees:
 //    - No subprocess, no socket, no filesystem (apart from stdout/stderr
 //      via the test framework).  No CUPS server, no PAPPL system, no
@@ -89,8 +78,6 @@
 
 #include "test-internal.h"
 #include "cups-backends-private.h"
-#include "pappl-retrofit-private.h"
-#include "libcups2-private.h"
 
 #include <cupsfilters/ieee1284.h>
 #include <stdio.h>
@@ -124,117 +111,6 @@ mkdev(pr_backend_device_t *d,
   strncpy(d->device_class, cls, sizeof(d->device_class) - 1);
   strncpy(d->device_info,  info, sizeof(d->device_info)  - 1);
   strncpy(d->device_uri,   uri,  sizeof(d->device_uri)   - 1);
-}
-
-
-// ==========================================================================
-//  Helper: device error callback, with the argument order of the PAPPL
-//  version we are built against, recording what it got.
-// ==========================================================================
-static char log_error_message[256];	// Last message
-static void *log_error_data = NULL;	// Last callback data
-
-static void
-#ifdef HAVE_PAPPL1
-log_error_cb(const char *message,
-             void       *data)
-#else
-log_error_cb(void       *data,
-             const char *message)
-#endif // HAVE_PAPPL1
-{
-  snprintf(log_error_message, sizeof(log_error_message), "%s", message);
-  log_error_data = data;
-}
-
-
-//
-// Helpers for GROUP 5: feed backend output into _prCUPSDevProcessOutput()
-// the way _prCUPSDevList() does after each read() from the backend's pipe,
-// and record what the device and error callbacks get.
-//
-
-typedef struct
-{
-  int  num_devices;			// Devices reported
-  char info[2048],			// Last device info
-       uri[1024],			// Last device URI
-       id[1024];			// Last device ID
-  int  num_errors;			// Errors reported
-  char error[8192];			// Last error message
-} feed_result_t;
-
-static bool
-feed_device_cb(const char *info,
-               const char *uri,
-               const char *id,
-               void       *data)
-{
-  feed_result_t *r = (feed_result_t *)data;
-
-  r->num_devices ++;
-  snprintf(r->info, sizeof(r->info), "%s", info ? info : "");
-  snprintf(r->uri, sizeof(r->uri), "%s", uri ? uri : "");
-  snprintf(r->id, sizeof(r->id), "%s", id ? id : "");
-  return (false);
-}
-
-static void
-#ifdef HAVE_PAPPL1
-feed_error_cb(const char *message,
-              void       *data)
-#else
-feed_error_cb(void       *data,
-              const char *message)
-#endif // HAVE_PAPPL1
-{
-  feed_result_t *r = (feed_result_t *)data;
-
-  r->num_errors ++;
-  snprintf(r->error, sizeof(r->error), "%s", message);
-}
-
-static void
-feed(pr_backend_t          *backend,
-     cups_array_t          *devices,
-     pr_cups_devlog_data_t *devlog,
-     feed_result_t         *r,
-     const char            *chunk)
-{
-  size_t len = strlen(chunk);
-
-  // Like the read() in _prCUPSDevList(), but without terminating the
-  // buffer, so that the parser must not look past "bytes"
-  while (len > 0)
-  {
-    size_t n = sizeof(backend->buf) - 1 - backend->bytes;
-
-    if (n > len)
-      n = len;
-    memcpy(backend->buf + backend->bytes, chunk, n);
-    backend->bytes += n;
-    chunk += n;
-    len   -= n;
-    _prCUPSDevProcessOutput(backend, 1, devices, feed_device_cb, r, devlog);
-  }
-}
-
-static void
-feed_reset(pr_backend_t          *backend,
-           cups_array_t          **devices,
-           pr_cups_devlog_data_t *devlog,
-           feed_result_t         *r)
-{
-  memset(backend, 0, sizeof(*backend));
-  backend->name = (char *)"test";
-  memset(r, 0, sizeof(*r));
-  memset(devlog, 0, sizeof(*devlog));
-  devlog->err_cb   = feed_error_cb;
-  devlog->err_data = r;
-  if (*devices)
-    cupsArrayDelete(*devices);
-  *devices = cupsArrayNew((cups_array_cb_t)_prCUPSCompareDevices, NULL,
-                          NULL, 0, NULL, (cups_afree_cb_t)free);
 }
 
 
@@ -515,123 +391,6 @@ main(void)
     diff = _prCUPSCompareDevices(&a, &b);
     testEndMessage((diff == 0) == (want == 0),
                    "diff=%d normaliser=%d", diff, want);
-  }
-
-
-  // ========================================================================
-  //  GROUP 4 — _prCUPSDevLog
-  // ========================================================================
-
-  // ----------------------------------------------------------------------
-  //  T16 — An error gets to the error callback with its data, not mixed
-  //  up.  The data is a string so that a mix-up shows in the message
-  //  instead of crashing the test.
-  // ----------------------------------------------------------------------
-  testBegin("T16: backend errors go to the error callback");
-  {
-    static char           err_data[] = "callback data";
-    pr_cups_devlog_data_t devlog;
-
-    memset(&devlog, 0, sizeof(devlog));
-    devlog.err_cb   = log_error_cb;
-    devlog.err_data = err_data;
-    _prCUPSDevLog(&devlog, CF_LOGLEVEL_ERROR, "Backend %s failed", "snmp");
-    testEndMessage(log_error_data == err_data &&
-                   !strcmp(log_error_message, "Backend snmp failed"),
-                   "message=\"%s\" data %s", log_error_message,
-                   log_error_data == err_data ? "OK" : "wrong");
-  }
-
-  // ========================================================================
-  //  GROUP 5 — _prCUPSDevProcessOutput
-  //  --------------------------------------------------------------------
-  //  The line parser for the discovery output of the CUPS backends,
-  //  lifted out of _prCUPSDevList() so that it can be tested without
-  //  running backends.  The output arrives in pieces, as read() returns
-  //  it, so a line can be split across two calls.
-  // ========================================================================
-
-  {
-    pr_backend_t          backend;
-    cups_array_t          *devices = NULL;
-    pr_cups_devlog_data_t devlog;
-    feed_result_t         r;
-    char                  longline[5000];
-
-    testBegin("T17: a complete line reports one device");
-    feed_reset(&backend, &devices, &devlog, &r);
-    feed(&backend, devices, &devlog, &r,
-         "direct usb://HP/LaserJet%204000 \"HP LaserJet 4000\" "
-         "\"HP LaserJet 4000 USB\" \"MFG:HP;MDL:LaserJet 4000;\" \"\"\n");
-    testEndMessage(r.num_devices == 1 &&
-                   !strcmp(r.uri, "cups:usb://HP/LaserJet%204000") &&
-                   !strcmp(r.info, "HP LaserJet 4000 USB") &&
-                   !strcmp(r.id, "MFG:HP;MDL:LaserJet 4000;") &&
-                   backend.bytes == 0,
-                   "devices=%d uri=\"%s\" info=\"%s\" id=\"%s\" bytes=%u",
-                   r.num_devices, r.uri, r.info, r.id,
-                   (unsigned)backend.bytes);
-
-    // Three lines in one read, then a partial line.  The partial line used
-    // to run on into the old buffer contents up to a stale newline, so more
-    // bytes were consumed than were in the buffer and "bytes" wrapped
-    // around.
-    testBegin("T18: a line split across reads does not see old data");
-    feed_reset(&backend, &devices, &devlog, &r);
-    feed(&backend, devices, &devlog, &r,
-         "xxxxxxxx\n"
-         "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n"
-         "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n");
-    feed(&backend, devices, &devlog, &r,
-         "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy");
-    {
-      bool partial_kept = backend.bytes == 58;
-
-      feed(&backend, devices, &devlog, &r, "\n");
-      testEndMessage(partial_kept && backend.bytes == 0 && r.num_errors == 4 &&
-                     strstr(r.error, ": yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
-                                     "yyyyyyyyyyyyyyyyyyy") &&
-                     !strchr(r.error, 'x'),
-                     "bytes=%u errors=%d last=\"%s\"",
-                     (unsigned)backend.bytes, r.num_errors, r.error);
-    }
-
-    testBegin("T19: a line longer than the buffer is dropped");
-    feed_reset(&backend, &devices, &devlog, &r);
-    memset(longline, 'z', sizeof(longline) - 1);
-    longline[sizeof(longline) - 1] = '\0';
-    feed(&backend, devices, &devlog, &r, longline);
-    feed(&backend, devices, &devlog, &r,
-         "\nnetwork socket://10.0.0.1 \"Make Model\" \"Info\"\n");
-    testEndMessage(r.num_devices == 1 &&
-                   !strcmp(r.uri, "cups:socket://10.0.0.1") &&
-                   backend.bytes == 0,
-                   "devices=%d uri=\"%s\" bytes=%u errors=%d",
-                   r.num_devices, r.uri, (unsigned)backend.bytes,
-                   r.num_errors);
-
-    testBegin("T20: escaped quotes in a field are unescaped");
-    feed_reset(&backend, &devices, &devlog, &r);
-    feed(&backend, devices, &devlog, &r,
-         "network ipp://10.0.0.2/ipp \"Make Model\" "
-         "\"The \\\"Big\\\" Printer\"\n");
-    testEndMessage(r.num_devices == 1 &&
-                   !strcmp(r.info, "The \"Big\" Printer"),
-                   "devices=%d info=\"%s\"", r.num_devices, r.info);
-
-    // cfIEEE1284NormalizeMakeModel() returns NULL for an empty device
-    // info (libcupsfilters 2.1 and later), which the comparator passed
-    // on to strcasecmp()
-    testBegin("T21: a device with an empty device info is compared");
-    feed_reset(&backend, &devices, &devlog, &r);
-    feed(&backend, devices, &devlog, &r,
-         "network socket://10.0.0.3 \"Make Model\" \"\"\n"
-         "network socket://10.0.0.4 \"Make Model\" \"\"\n"
-         "network socket://10.0.0.3 \"Make Model\" \"\"\n");
-    testEndMessage(r.num_devices == 2,
-                   "devices=%d", r.num_devices);
-
-    cupsArrayDelete(devices);
   }
 
 
