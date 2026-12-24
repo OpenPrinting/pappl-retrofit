@@ -968,7 +968,7 @@ _prCUPSDevLaunchBackend(pappl_device_t *device)
 		  &device_data->backend_pid);
   if (nullfd >= 0)
     close(nullfd);
-  if (device_data->inputfd == 0)
+  if (device_data->inputfd < 0)
   {
     papplDeviceError(device,
 		     "Unable to execute '%s' - %s\n",
