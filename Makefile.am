@@ -80,7 +80,8 @@ check_PROGRAMS = \
 	test_child_log \
 	test_ascii85 \
 	test_devid_match \
-	test_public_api_abi
+	test_public_api_abi \
+	test_backchannel
 TESTS = \
 	test_backend_parse \
 	test_option_poll \
@@ -88,6 +89,7 @@ TESTS = \
 	test_ascii85 \
 	test_devid_match \
 	test_public_api_abi \
+	test_backchannel \
 	test_ppd_path.sh \
 	test_installable_form.sh
 EXTRA_DIST += \
@@ -341,3 +343,18 @@ test-autopkgtest: stage-ciroot
 	    $(SHELL) $(srcdir)/ci/autopkgtest/run.sh pappl-retrofit-1-dev
 
 .PHONY: stage-ciroot test-autopkgtest
+
+test_backchannel_SOURCES = pappl-retrofit/test_backchannel.c
+test_backchannel_LDADD = \
+	libpappl-retrofit.la \
+	$(CUPS_LIBS) \
+	$(CUPSFILTERS_LIBS) \
+	$(PPD_LIBS) \
+	$(PAPPL_LIBS)
+test_backchannel_CFLAGS = \
+	-I$(srcdir) \
+	-I$(srcdir)/pappl-retrofit/ \
+	$(CUPS_CFLAGS) \
+	$(CUPSFILTERS_CFLAGS) \
+	$(PPD_CFLAGS) \
+	$(PAPPL_CFLAGS)
