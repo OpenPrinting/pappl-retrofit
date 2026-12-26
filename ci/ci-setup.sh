@@ -89,7 +89,8 @@ cmd_deps() {
 		zlib1g-dev libqpdf-dev libexif-dev liblcms2-dev libfontconfig1-dev \
 		libfreetype6-dev libcairo2-dev libjpeg-dev libpng-dev libtiff-dev \
 		libjxl-dev libpoppler-dev libpoppler-cpp-dev libdbus-1-dev \
-		libopenjp2-7-dev mupdf-tools poppler-utils ghostscript
+		libopenjp2-7-dev mupdf-tools poppler-utils ghostscript \
+		libsane-dev
 }
 
 # build_autoconf <url> <ref> <submodule-flag> [configure-args...]
