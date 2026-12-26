@@ -672,7 +672,10 @@ prIdentify(
     // Start backend if not yet done so (first access is not by PAPPL device
     // API function)
     if (!device_data->backend_pid && !_prCUPSDevLaunchBackend(device))
+    {
+      papplPrinterCloseDevice(printer);
       return;
+    }
 
     datalen = 0;
     if ((sc_status = _prSideChannelDoRequest(device_data->sidefd,
