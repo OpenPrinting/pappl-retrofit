@@ -80,6 +80,12 @@ _prBackChannelRead(int    fd,		// I - Back-channel file descriptor
   int		status;			// Select status
 
 
+  if (fd < 0 || fd >= FD_SETSIZE)
+  {
+    errno = EBADF;
+    return (-1);
+  }
+
   //
   // Wait for input ready.
   //
@@ -93,7 +99,7 @@ _prBackChannelRead(int    fd,		// I - Back-channel file descriptor
     else
       status = select(fd + 1, &input, NULL, NULL, &tval);
   }
-  while (status < 0 && errno != EINTR && errno != EAGAIN);
+  while (status < 0 && (errno == EINTR || errno == EAGAIN));
 
   if (status <= 0)
     return (-1);			// Timeout!
@@ -133,6 +139,12 @@ _prBackChannelWrite(
   size_t	total;			// Total bytes
 
 
+  if (fd < 0 || fd >= FD_SETSIZE)
+  {
+    errno = EBADF;
+    return (-1);
+  }
+
   //
   // Write all bytes...
   //
@@ -154,7 +166,7 @@ _prBackChannelWrite(
       else
 	status = select(fd + 1, NULL, &output, NULL, &tval);
     }
-    while (status < 0 && errno != EINTR && errno != EAGAIN);
+    while (status < 0 && (errno == EINTR || errno == EAGAIN));
 
     if (status <= 0)
       return (-1);			// Timeout!
