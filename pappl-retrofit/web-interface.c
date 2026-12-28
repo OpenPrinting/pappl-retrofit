@@ -827,6 +827,7 @@ _prSystemWebAddPPD(
     http_t              *http;
     bool                error = false;
     bool                ppd_repo_changed = false; // PPD(s) added or removed?
+    bool                session_valid = false; // Valid CSRF token seen?
     char		*ptr;		// Pointer into string
 
 
@@ -1267,27 +1268,32 @@ _prSystemWebAddPPD(
 
 	      // If we have found the session ID (comes before the first PPD
 	      // file), verify it
-	      if (!strcasecmp(name, "session") &&
-		  !papplClientIsValidForm(client, num_form, form))
+	      if (!strcasecmp(name, "session"))
 	      {
-		papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
-			       "Invalid session ID: %s",
-			       ptr);
-		// Remove already uploaded PPD files ...
-		while ((ptr = cupsArrayGetFirst(uploaded)))
+		if (!papplClientIsValidForm(client, num_form, form))
 		{
-		  unlink(ptr);
-		  cupsArrayRemove(uploaded, ptr);
+		  session_valid = false;
+		  papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
+				 "Invalid session ID: %s",
+				 ptr);
+		  // Remove already uploaded PPD files ...
+		  while ((ptr = cupsArrayGetFirst(uploaded)))
+		  {
+		    unlink(ptr);
+		    cupsArrayRemove(uploaded, ptr);
+		  }
+		  // ... and the reports about them
+		  while (cupsArrayRemove(accepted_report,
+					 cupsArrayGetFirst(accepted_report)));
+		  while (cupsArrayRemove(rejected_report,
+					 cupsArrayGetFirst(rejected_report)));
+		  // Stop here
+		  ppd_repo_changed = false;
+		  status = "Invalid form submission.";
+		  error = true;
+		  break;
 		}
-		// ... and the reports about them
-		while (cupsArrayRemove(accepted_report,
-				       cupsArrayGetFirst(accepted_report)));
-		while (cupsArrayRemove(rejected_report,
-				       cupsArrayGetFirst(rejected_report)));
-		// Stop here
-		status = "Invalid form submission.";
-		error = true;
-		break;
+		session_valid = true;
 	      }
 	    }
 
@@ -1361,6 +1367,28 @@ _prSystemWebAddPPD(
 
       if (fp)
 	fclose(fp);
+
+      // Require a valid session token even if no "session" field was sent
+      if (!error &&
+	  (!session_valid || !papplClientIsValidForm(client, num_form, form)))
+      {
+	papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
+		       "Missing or invalid session ID.");
+	// Remove already uploaded PPD files ...
+	while ((ptr = cupsArrayGetFirst(uploaded)))
+	{
+	  unlink(ptr);
+	  cupsArrayRemove(uploaded, ptr);
+	}
+	// ... and the reports about them
+	while (cupsArrayRemove(accepted_report,
+			       cupsArrayGetFirst(accepted_report)));
+	while (cupsArrayRemove(rejected_report,
+			       cupsArrayGetFirst(rejected_report)));
+	ppd_repo_changed = false;
+	status = "Invalid form submission.";
+	error = true;
+      }
     }
 
     strbuf[0] = '\0';
