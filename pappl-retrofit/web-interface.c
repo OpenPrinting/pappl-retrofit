@@ -828,6 +828,9 @@ _prSystemWebAddPPD(
     bool                error = false;
     bool                ppd_repo_changed = false; // PPD(s) added or removed?
     bool                session_valid = false; // Valid CSRF token seen?
+    char                stagedir[sizeof(global_data->user_ppd_dir) + 32] = "";
+    char                stagedpath[sizeof(stagedir) + 1024];
+    cups_array_t        *staged_files = NULL; // Files staged pending CSRF check
     char		*ptr;		// Pointer into string
 
 
@@ -870,14 +873,9 @@ _prSystemWebAddPPD(
 		*line;			// Start of line
       size_t	blen;			// Length of boundary string
       FILE      *fp = NULL;
-      ppd_file_t *ppd = NULL;		// PPD file data for verification
-      ppd_group_t *group;
-      ppd_option_t *option;
-      bool      codeless_option_found;
-      bool      pagesize_option_ok;
-      bool      check_options;
-      char      *missing_filters = NULL;
-      char      *warn_opt_part;
+
+      staged_files = cupsArrayNew((cups_array_cb_t)strcmp, NULL, NULL, 0, NULL,
+				  (cups_afree_cb_t)free);
 
 
       // Read one buffer full of data, then search for \r only up to a
@@ -1023,14 +1021,37 @@ _prSystemWebAddPPD(
 		break;
 	      }
 
-	      // New file
+	      // New file (staged until CSRF validation and action check pass)
 	      if (fp == NULL) // First data portion
 	      {
-		snprintf(destpath, sizeof(destpath), "%s/%s",
-			 global_data->user_ppd_dir, filename);
-		papplLogClient(client, PAPPL_LOGLEVEL_DEBUG,
-			       "Creating file: %s", destpath);
-		if ((fp = fopen(destpath, "w+")) == NULL)
+		if (!stagedir[0])
+		{
+		  int dirlen = snprintf(stagedir, sizeof(stagedir),
+					"%s/.ppd-upload-XXXXXX",
+					global_data->user_ppd_dir);
+		  if (dirlen < 0 || (size_t)dirlen >= sizeof(stagedir) ||
+		      !mkdtemp(stagedir))
+		  {
+		    stagedir[0] = '\0';
+		    papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
+				   "Unable to create staging directory: %s",
+				   strerror(errno));
+		    status = "Error uploading PPD file(s), uploading stopped.";
+		    error = true;
+		    break;
+		  }
+		}
+
+		if (snprintf(stagedpath, sizeof(stagedpath), "%s/%s",
+			     stagedir, filename) >= (int)sizeof(stagedpath))
+		{
+		  papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
+				 "Staged PPD file path too long: %s", filename);
+		  status = "Error uploading PPD file(s), uploading stopped.";
+		  error = true;
+		  break;
+		}
+		if ((fp = fopen(stagedpath, "w+")) == NULL)
 		{
 		  papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
 				 "Unable to create file: %s",
@@ -1045,6 +1066,8 @@ _prSystemWebAddPPD(
 		  error = true;
 		  break;
 		}
+		if (!cupsArrayFind(staged_files, filename))
+		  cupsArrayAdd(staged_files, strdup(filename));
 	      }
 
 	      if (fp)
@@ -1061,16 +1084,16 @@ _prSystemWebAddPPD(
 		  {
 		    papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
 				   "Error writing into file %s: %s",
-				   destpath, strerror(errno));
+				   stagedpath, strerror(errno));
 		    // Report error
 		    snprintf(strbuf, sizeof(strbuf),
 			     "%s: Cannot write file - %s",
-			     destpath, strerror(errno));
+			     filename, strerror(errno));
 		    cupsArrayAdd(rejected_report, strdup(strbuf));
 		    // PPD incomplete, close and delete it.
 		    fclose(fp);
 		    fp = NULL;
-		    unlink(destpath);
+		    unlink(stagedpath);
 		    // Stop here
 		    status = "Error uploading PPD file(s), uploading stopped.";
 		    error = true;
@@ -1082,179 +1105,12 @@ _prSystemWebAddPPD(
 		if (error)
 		  break;
 
-		// Close the file and verify whether it is a usable PPD file
+		// Close the staged file; defer moving and verifying until CSRF
+		// validation and action checks succeed
 		if (bufreadptr > bend) // We have read the boundary string
 		{
 		  fclose(fp);
 		  fp = NULL;
-		  // Default is PPD_CONFORM_RELAXED, uncomment if not
-		  // perfectly conforming PPD files cause problems
-		  //ppdSetConformance(PPD_CONFORM_STRICT);
-		  if ((ppd = ppdOpenFile(destpath)) == NULL)
-		  {
-		    ppd_status_t err;		// Last error in file
-		    int		 linenum;	// Line number in file
-
-		    // Log error
-		    err = ppdLastError(&linenum);
-		    papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
-				   "PPD %s: %s on line %d", destpath,
-				   ppdErrorString(err), linenum);
-		    // PPD broken (or not a PPD), delete it.
-		    unlink(destpath);
-		    // Report error
-		    snprintf(strbuf, sizeof(strbuf),
-			     "%s: Not a PPD or file corrupted", filename);
-		    cupsArrayAdd(rejected_report, strdup(strbuf));
-		  }
-		  else
-		  {
-		    // Check for cupsFilter(2) entries with filters
-		    // which are not installed and warn id something
-		    // is missing.
-		    //
-		    // If there is only one single cupsFilter(2) line
-		    // with PostScript as input format or no
-		    // cupsFilter(2) line at all, assume that this PPD
-		    // is for a PostScript printer. If in this case
-		    // the specified filter is missing or there is no
-		    // cupsFilter(2) line also warn about options
-		    // which do not have PostScript or PJL code in the
-		    // PPD as they will not work without filter.
-		    //
-		    // We do not reject these PPDs right away, as there
-		    // are some PostScript PPDs which use a filter only
-		    // to implement some non-essential options. Therefore
-		    // we issue a warning in such a case.
-		    //
-		    // If all the filters the PPD mentions in its
-		    // cupsFilter(2) entries and/or if the PPD is not
-		    // for a PostScript printer we do not worry about
-		    // options with insufficient PostScript or PJL
-		    // code.
-		    cups_array_t *report = NULL;       // Report variable for ppdTest
-		    cups_array_t *file_array;          // List of PPD Files
-		    int res = 0;              // Result (Pass/Fail) of ppdTest()
-
-		    file_array = cupsArrayNew(NULL, "", NULL, 0, NULL, NULL);
-		    cupsArrayAdd(file_array, destpath);
-		    res = ppdTest(0, 0, NULL, 0, 0, 0, file_array, &report, NULL, NULL);
-                    if (res != 1 && report)
-                    {
-                      for (line = (char *)cupsArrayGetFirst(report); line; line = (char *)cupsArrayGetNext(report))
-		    	cupsArrayAdd(accepted_report, strdup(line));
-		    }
-                    cupsArrayDelete(report);
-		    cupsArrayDelete(file_array);
-			
-		    check_options = false;
-		    warn_opt_part = NULL;
-		    if (ppd->num_filters)
-		    {
-		      missing_filters =
-			_prPPDMissingFilters
-			  (ppd->num_filters, ppd->filters,
-			   global_data->filter_dir);
-		      if (missing_filters)
-		      {
-			snprintf(strbuf, sizeof(strbuf),
-				 "%s: WARNING: PPD needs filters which are not installed: %s",
-				 filename, missing_filters);
-			free(missing_filters);
-			if (ppd->num_filters == 1 &&
-			    strncmp(ppd->filters[0],
-				    "application/vnd.cups-postscript",
-				    strlen("application/vnd.cups-postscript"))
-			    == 0)
-			{
-			  check_options = true;
-			  warn_opt_part = strbuf + strlen(strbuf);
-			  snprintf(strbuf + strlen(strbuf),
-				   sizeof(strbuf) - strlen(strbuf) - 1,
-				   "; Options which will possibly not work:");
-			}
-		      }
-		    }
-		    else
-		    {  
-		      check_options = true;
-		      snprintf(strbuf, sizeof(strbuf),
-			       "%s: WARNING: Options which will possibly not work:",
-			       filename);
-		    }
-		    codeless_option_found = false;
-		    pagesize_option_ok = false;
-		    for (i = ppd->num_groups, group = ppd->groups;
-			 i > 0;
-			 i --, group ++)
-		    {
-		      // Skip "Installable Options" they do not need code
-		      if (!strncasecmp(group->name, "Installable", 11) != 0)
-			continue;
-		      for (j = group->num_options, option = group->options;
-			   j > 0;
-			   j --, option ++)
-		      {
-			// Less than 2 choices, do not consider
-			if (option->num_choices < 2)
-			  continue;
-			// Skip "PageRegion"
-			if (!strcasecmp(option->keyword, "PageRegion"))
-			  continue;
-			// Do the choices provide code? If not, warn about
-			// this option not to work
-			// Don't worry if the filter is installed
-			if (check_options &&
-			    !_prOptionHasCode(system, ppd, option))
-			{
-			  codeless_option_found = true;
-			  snprintf(strbuf + strlen(strbuf),
-				   sizeof(strbuf) - strlen(strbuf) - 1,
-				   " %s,",
-				   option->text[0] ? option->text :
-				   option->keyword);
-			} else if (!strcasecmp(option->keyword, "PageSize"))
-			  pagesize_option_ok = true;
-		      }
-		    }
-		    if (codeless_option_found)
-		      strbuf[strlen(strbuf) - 1] = '\0';
-		    else if (warn_opt_part)
-		    {
-		      // Remove warning about options but keep part about
-		      // missing filters
-		      *warn_opt_part = '\0';
-		    }
-		    else
-		    {
-		      // Log success without warning
-		      snprintf(strbuf, sizeof(strbuf), "%s: OK", filename);
-		    }
-		    ppdClose(ppd);
-		    if (pagesize_option_ok)
-		    {
-		      cupsArrayAdd(accepted_report, strdup(strbuf));
-		      // New PPD added, so driver list needs update
-		      ppd_repo_changed = true;
-		      // Log the addition of the PPD file
-		      cupsArrayAdd(uploaded, strdup(destpath));
-		    }
-		    else
-		    {
-		      // PPD for sure broken, delete it.
-		      unlink(destpath);
-		      // Report error
-		      if (missing_filters)
-			snprintf(strbuf + strlen(strbuf),
-				 sizeof(strbuf) - strlen(strbuf) - 1,
-				 "  \"PageSize\" option does not work without filter, PPD will not work");
-		      else
-			snprintf(strbuf, sizeof(strbuf),
-				 "%s: No valid \"PageSize\" option, PPD will not work", filename);
-		      cupsArrayAdd(rejected_report, strdup(strbuf));
-		    }
-		  }
-		  //ppdSetConformance(PPD_CONFORM_RELAXED);
 		}
 	      }
 	    }
@@ -1266,8 +1122,7 @@ _prSystemWebAddPPD(
 	      papplLogClient(client, PAPPL_LOGLEVEL_DEBUG,
 			     "Form variable: %s=%s", name, ptr);
 
-	      // If we have found the session ID (comes before the first PPD
-	      // file), verify it
+	      // Fast-fail if a session ID is present and invalid
 	      if (!strcasecmp(name, "session"))
 	      {
 		if (!papplClientIsValidForm(client, num_form, form))
@@ -1276,19 +1131,7 @@ _prSystemWebAddPPD(
 		  papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
 				 "Invalid session ID: %s",
 				 ptr);
-		  // Remove already uploaded PPD files ...
-		  while ((ptr = cupsArrayGetFirst(uploaded)))
-		  {
-		    unlink(ptr);
-		    cupsArrayRemove(uploaded, ptr);
-		  }
-		  // ... and the reports about them
-		  while (cupsArrayRemove(accepted_report,
-					 cupsArrayGetFirst(accepted_report)));
-		  while (cupsArrayRemove(rejected_report,
-					 cupsArrayGetFirst(rejected_report)));
 		  // Stop here
-		  ppd_repo_changed = false;
 		  status = "Invalid form submission.";
 		  error = true;
 		  break;
@@ -1366,7 +1209,10 @@ _prSystemWebAddPPD(
 	httpFlush(http);
 
       if (fp)
+      {
 	fclose(fp);
+	fp = NULL;
+      }
 
       // Require a valid session token even if no "session" field was sent
       if (!error &&
@@ -1374,18 +1220,6 @@ _prSystemWebAddPPD(
       {
 	papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
 		       "Missing or invalid session ID.");
-	// Remove already uploaded PPD files ...
-	while ((ptr = cupsArrayGetFirst(uploaded)))
-	{
-	  unlink(ptr);
-	  cupsArrayRemove(uploaded, ptr);
-	}
-	// ... and the reports about them
-	while (cupsArrayRemove(accepted_report,
-			       cupsArrayGetFirst(accepted_report)));
-	while (cupsArrayRemove(rejected_report,
-			       cupsArrayGetFirst(rejected_report)));
-	ppd_repo_changed = false;
 	status = "Invalid form submission.";
 	error = true;
       }
@@ -1410,7 +1244,224 @@ _prSystemWebAddPPD(
 	error = true;
       }
       else if (!strcmp(action, "add-ppdfiles"))
+      {
+	char		*staged_name;
+	ppd_file_t	*ppd = NULL;
+	ppd_group_t	*group;
+	ppd_option_t	*option;
+	bool		codeless_option_found;
+	bool		pagesize_option_ok;
+	bool		check_options;
+	char		*missing_filters;
+	char		*warn_opt_part;
+	char		*report_line;
+
 	status = "PPD file(s) uploaded.";
+	for (staged_name = staged_files ? (char *)cupsArrayGetFirst(staged_files) : NULL;
+	     staged_name != NULL;
+	     staged_name = (char *)cupsArrayGetNext(staged_files))
+	{
+	  missing_filters = NULL;
+	  if (snprintf(stagedpath, sizeof(stagedpath), "%s/%s",
+		       stagedir, staged_name) >= (int)sizeof(stagedpath) ||
+	      snprintf(destpath, sizeof(destpath), "%s/%s",
+		       global_data->user_ppd_dir, staged_name) >= (int)sizeof(destpath))
+	  {
+	    papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
+			   "PPD file path too long: %s", staged_name);
+	    status = "Error uploading PPD file(s), uploading stopped.";
+	    error = true;
+	    break;
+	  }
+
+	  papplLogClient(client, PAPPL_LOGLEVEL_DEBUG,
+			 "Creating file: %s", destpath);
+	  if (rename(stagedpath, destpath) != 0)
+	  {
+	    papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
+			   "Unable to move file %s to %s: %s",
+			   stagedpath, destpath, strerror(errno));
+	    snprintf(strbuf, sizeof(strbuf),
+		     "%s: Cannot create file - %s",
+		     staged_name, strerror(errno));
+	    cupsArrayAdd(rejected_report, strdup(strbuf));
+	    status = "Error uploading PPD file(s), uploading stopped.";
+	    error = true;
+	    break;
+	  }
+
+	  // Default is PPD_CONFORM_RELAXED, uncomment if not
+	  // perfectly conforming PPD files cause problems
+	  //ppdSetConformance(PPD_CONFORM_STRICT);
+	  if ((ppd = ppdOpenFile(destpath)) == NULL)
+	  {
+	    ppd_status_t err;		// Last error in file
+	    int		 linenum;	// Line number in file
+
+	    // Log error
+	    err = ppdLastError(&linenum);
+	    papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
+			   "PPD %s: %s on line %d", destpath,
+			   ppdErrorString(err), linenum);
+	    // PPD broken (or not a PPD), delete it.
+	    unlink(destpath);
+	    // Report error
+	    snprintf(strbuf, sizeof(strbuf),
+		     "%s: Not a PPD or file corrupted", staged_name);
+	    cupsArrayAdd(rejected_report, strdup(strbuf));
+	  }
+	  else
+	  {
+	    // Check for cupsFilter(2) entries with filters
+	    // which are not installed and warn id something
+	    // is missing.
+	    //
+	    // If there is only one single cupsFilter(2) line
+	    // with PostScript as input format or no
+	    // cupsFilter(2) line at all, assume that this PPD
+	    // is for a PostScript printer. If in this case
+	    // the specified filter is missing or there is no
+	    // cupsFilter(2) line also warn about options
+	    // which do not have PostScript or PJL code in the
+	    // PPD as they will not work without filter.
+	    //
+	    // We do not reject these PPDs right away, as there
+	    // are some PostScript PPDs which use a filter only
+	    // to implement some non-essential options. Therefore
+	    // we issue a warning in such a case.
+	    //
+	    // If all the filters the PPD mentions in its
+	    // cupsFilter(2) entries and/or if the PPD is not
+	    // for a PostScript printer we do not worry about
+	    // options with insufficient PostScript or PJL
+	    // code.
+	    cups_array_t *report = NULL;       // Report variable for ppdTest
+	    cups_array_t *file_array;          // List of PPD Files
+	    int res = 0;              // Result (Pass/Fail) of ppdTest()
+
+	    file_array = cupsArrayNew(NULL, "", NULL, 0, NULL, NULL);
+	    cupsArrayAdd(file_array, destpath);
+	    res = ppdTest(0, 0, NULL, 0, 0, 0, file_array, &report, NULL, NULL);
+	    if (res != 1 && report)
+	    {
+	      for (report_line = (char *)cupsArrayGetFirst(report);
+		   report_line;
+		   report_line = (char *)cupsArrayGetNext(report))
+		cupsArrayAdd(accepted_report, strdup(report_line));
+	    }
+	    cupsArrayDelete(report);
+	    cupsArrayDelete(file_array);
+
+	    check_options = false;
+	    warn_opt_part = NULL;
+	    if (ppd->num_filters)
+	    {
+	      missing_filters =
+		_prPPDMissingFilters
+		  (ppd->num_filters, ppd->filters,
+		   global_data->filter_dir);
+	      if (missing_filters)
+	      {
+		snprintf(strbuf, sizeof(strbuf),
+			 "%s: WARNING: PPD needs filters which are not installed: %s",
+			 staged_name, missing_filters);
+		free(missing_filters);
+		if (ppd->num_filters == 1 &&
+		    strncmp(ppd->filters[0],
+			    "application/vnd.cups-postscript",
+			    strlen("application/vnd.cups-postscript"))
+		    == 0)
+		{
+		  check_options = true;
+		  warn_opt_part = strbuf + strlen(strbuf);
+		  snprintf(strbuf + strlen(strbuf),
+			   sizeof(strbuf) - strlen(strbuf) - 1,
+			   "; Options which will possibly not work:");
+		}
+	      }
+	    }
+	    else
+	    {
+	      check_options = true;
+	      snprintf(strbuf, sizeof(strbuf),
+		       "%s: WARNING: Options which will possibly not work:",
+		       staged_name);
+	    }
+	    codeless_option_found = false;
+	    pagesize_option_ok = false;
+	    for (i = ppd->num_groups, group = ppd->groups;
+		 i > 0;
+		 i --, group ++)
+	    {
+	      // Skip "Installable Options" they do not need code
+	      if (!strncasecmp(group->name, "Installable", 11) != 0)
+		continue;
+	      for (j = group->num_options, option = group->options;
+		   j > 0;
+		   j --, option ++)
+	      {
+		// Less than 2 choices, do not consider
+		if (option->num_choices < 2)
+		  continue;
+		// Skip "PageRegion"
+		if (!strcasecmp(option->keyword, "PageRegion"))
+		  continue;
+		// Do the choices provide code? If not, warn about
+		// this option not to work
+		// Don't worry if the filter is installed
+		if (check_options &&
+		    !_prOptionHasCode(system, ppd, option))
+		{
+		  codeless_option_found = true;
+		  snprintf(strbuf + strlen(strbuf),
+			   sizeof(strbuf) - strlen(strbuf) - 1,
+			   " %s,",
+			   option->text[0] ? option->text :
+			   option->keyword);
+		} else if (!strcasecmp(option->keyword, "PageSize"))
+		  pagesize_option_ok = true;
+	      }
+	    }
+	    if (codeless_option_found)
+	      strbuf[strlen(strbuf) - 1] = '\0';
+	    else if (warn_opt_part)
+	    {
+	      // Remove warning about options but keep part about
+	      // missing filters
+	      *warn_opt_part = '\0';
+	    }
+	    else
+	    {
+	      // Log success without warning
+	      snprintf(strbuf, sizeof(strbuf), "%s: OK", staged_name);
+	    }
+	    ppdClose(ppd);
+	    if (pagesize_option_ok)
+	    {
+	      cupsArrayAdd(accepted_report, strdup(strbuf));
+	      // New PPD added, so driver list needs update
+	      ppd_repo_changed = true;
+	      // Log the addition of the PPD file
+	      cupsArrayAdd(uploaded, strdup(destpath));
+	    }
+	    else
+	    {
+	      // PPD for sure broken, delete it.
+	      unlink(destpath);
+	      // Report error
+	      if (missing_filters)
+		snprintf(strbuf + strlen(strbuf),
+			 sizeof(strbuf) - strlen(strbuf) - 1,
+			 "  \"PageSize\" option does not work without filter, PPD will not work");
+	      else
+		snprintf(strbuf, sizeof(strbuf),
+			 "%s: No valid \"PageSize\" option, PPD will not work", staged_name);
+	      cupsArrayAdd(rejected_report, strdup(strbuf));
+	    }
+	  }
+	  //ppdSetConformance(PPD_CONFORM_RELAXED);
+	}
+      }
       else if (!strcmp(action, "delete-ppdfiles"))
       {
 	for (i = num_form, opt = form; i > 0;
@@ -1462,6 +1513,23 @@ _prSystemWebAddPPD(
 			       cupsArrayGetFirst(rejected_report)));
       }
     }
+
+    if (staged_files)
+    {
+      char *staged_name;
+
+      while ((staged_name = (char *)cupsArrayGetFirst(staged_files)) != NULL)
+      {
+	if (stagedir[0] &&
+	    snprintf(stagedpath, sizeof(stagedpath), "%s/%s",
+		     stagedir, staged_name) < (int)sizeof(stagedpath))
+	  unlink(stagedpath);
+	cupsArrayRemove(staged_files, staged_name);
+      }
+      cupsArrayDelete(staged_files);
+    }
+    if (stagedir[0])
+      rmdir(stagedir);
 
     // Refresh driver list (if at least 1 PPD got added or removed)
     if (ppd_repo_changed)
