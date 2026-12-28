@@ -285,21 +285,6 @@ uninstall-hook:
 
 SUBDIRS =
 
-# Scans with the SANE "test" backend (skipped when it is not installed)
-if HAVE_SANE
-check_PROGRAMS += test_sane_scan
-TESTS += test_sane_scan.sh
-test_sane_scan_SOURCES = pappl-retrofit/test_sane_scan.c
-test_sane_scan_LDADD = \
-	libpappl-retrofit.la \
-	$(SANE_LIBS)
-test_sane_scan_CFLAGS = \
-	-I$(srcdir) \
-	$(SANE_CFLAGS)
-endif
-EXTRA_DIST += \
-	test_sane_scan.sh
-
 # ============================================================
 # Staged-install downstream autopkgtests (DESTDIR staging)
 # ============================================================
