@@ -903,7 +903,7 @@ _prSystemWebAddPPD(
       name[0] = '\0';
       filename[0] = '\0';
 
-      for (bufinptr = buf, bufend = buf + sizeof(buf);
+      for (bufinptr = buf, bufend = buf + sizeof(buf) - 1;
 	   (bytes = httpRead(http, bufinptr,
 			      (size_t)(bufend - bufinptr))) > 0 ||
 	     bufinptr > buf;)
@@ -969,6 +969,11 @@ _prSystemWebAddPPD(
 	      // (it may straddle the next read). Searching now would make
 	      // "bend - bufreadptr" negative, which wraps to a huge size_t
 	      // and runs memchr() far out of bounds. Wait for more data.
+	      if (bytes <= 0)
+	      {
+		status = "Invalid form data.";
+		error = true;
+	      }
 	      break;
 	    }
 
