@@ -1633,11 +1633,15 @@ _prSystemWebAddPPD(
 				   NULL, NULL, 0, NULL,
 				   (cups_afree_cb_t)free);
     while ((dent = cupsDirRead(dir)) != NULL)
+    {
+      size_t fnlen = strlen(dent->filename);
+
       if (!S_ISDIR(dent->fileinfo.st_mode) &&
 	  dent->filename[0] && dent->filename[0] != '.' &&
-	  (!strcasecmp(dent->filename + strlen(dent->filename) - 4, ".ppd") ||
-	   !strcasecmp(dent->filename + strlen(dent->filename) - 7, ".ppd.gz")))
+	  ((fnlen >= 4 && !strcasecmp(dent->filename + fnlen - 4, ".ppd")) ||
+	   (fnlen >= 7 && !strcasecmp(dent->filename + fnlen - 7, ".ppd.gz"))))
 	cupsArrayAdd(user_ppd_files, strdup(dent->filename));
+    }
 
     cupsDirClose(dir);
 
