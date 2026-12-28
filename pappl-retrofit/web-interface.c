@@ -1299,9 +1299,7 @@ _prSystemWebAddPPD(
 		     "%s: Cannot create file - %s",
 		     staged_name, strerror(errno));
 	    cupsArrayAdd(rejected_report, strdup(strbuf));
-	    status = "Error uploading PPD file(s), uploading stopped.";
-	    error = true;
-	    break;
+	    continue;
 	  }
 
 	  // Default is PPD_CONFORM_RELAXED, uncomment if not
