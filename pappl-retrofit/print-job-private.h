@@ -114,7 +114,7 @@ extern pr_job_data_t* _prRasterPrepareJob(pappl_job_t *job,
 					  pappl_pr_options_t *options,
 					  pappl_device_t *device,
 					  char *starttype);
-extern void   _prRasterCleanUpJob(pappl_job_t *job, pappl_device_t *device);
+extern bool   _prRasterCleanUpJob(pappl_job_t *job, pappl_device_t *device);
 
 
 //

@@ -2061,20 +2061,25 @@ _prRasterPrepareJob(
 // '_prRasterCleanUpJob()' - Clean-up after finishing a job
 //
 
-void
+bool                                        // O - `true` if the job got
+                                            //     printed, `false` on failure
 _prRasterCleanUpJob(pappl_job_t      *job,      // I - Job
 		    pappl_device_t   *device)   // I - Device
 {
   pr_job_data_t *job_data = (pr_job_data_t *)papplJobGetData(job);
   pr_cups_device_data_t *device_data = NULL; // Device data of CUPS backend
                                              // device
+  int           status;                      // Exit status of filter chain
 
 
   // Stop the filter chain
   papplLogJob(job, PAPPL_LOGLEVEL_DEBUG,
 	      "Shutting down filter chain");
-  cfFilterPClose(job_data->device_fd, job_data->device_pid,
-	       job_data->filter_data);
+  status = cfFilterPClose(job_data->device_fd, job_data->device_pid,
+			  job_data->filter_data);
+  if (status)
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
+		"Filter chain failed with status %d", status);
 
   // Update status
   _prUpdateStatus(papplJobGetPrinter(job), device);
@@ -2103,6 +2108,8 @@ _prRasterCleanUpJob(pappl_job_t      *job,      // I - Job
     free(job_data->ppd_filter->parameters);
   _prFreeJobData(job_data);
   papplJobSetData(job, NULL);
+
+  return (status == 0);
 }
 
 
@@ -2131,6 +2138,12 @@ prPWGRasterEndJob(
   (void)device;
 
   job_data = (pr_job_data_t *)papplJobGetData(job);
+
+  // PAPPL 1.4.x calls us a second time if we report a failure, the job is
+  // already cleaned up then
+  if (job_data == NULL)
+    return (false);
+
   raster = (cups_raster_t *)job_data->data;
 
   cupsRasterClose(raster);
@@ -2139,9 +2152,7 @@ prPWGRasterEndJob(
   // Clean up
   //
 
-  _prRasterCleanUpJob(job, device);
-
-  return (true);
+  return (_prRasterCleanUpJob(job, device));
 }
 
 
@@ -2301,10 +2312,17 @@ prPSRasterEndJob(
   pr_job_data_t *job_data;      // PPD data for job
   FILE *devout;
   int num_pages;
+  bool ret = true;
 
 
   (void)options;
   job_data = (pr_job_data_t *)papplJobGetData(job);
+
+  // PAPPL 1.4.x calls us a second time if we report a failure, the job is
+  // already cleaned up then
+  if (job_data == NULL)
+    return (false);
+
   devout = job_data->device_file;
 
   fputs("%%Trailer\n", devout);
@@ -2317,15 +2335,22 @@ prPSRasterEndJob(
   else
     fputc(0x04, devout);
 
-  fclose(devout);
+  if (ferror(devout))
+    ret = false;
+  if (fclose(devout))
+    ret = false;
+  if (!ret)
+    papplLogJob(job, PAPPL_LOGLEVEL_ERROR,
+		"Unable to send all PostScript data to the filter chain");
 
   //
   // Clean up
   //
 
-  _prRasterCleanUpJob(job, device);
+  if (!_prRasterCleanUpJob(job, device))
+    ret = false;
 
-  return (true);
+  return (ret);
 }
 
 
