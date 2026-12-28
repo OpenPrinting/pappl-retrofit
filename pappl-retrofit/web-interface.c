@@ -1128,7 +1128,24 @@ _prSystemWebAddPPD(
 		// validation and action checks succeed
 		if (bufreadptr > bend) // We have read the boundary string
 		{
-		  fclose(fp);
+		  // The last data gets written only here
+		  if (fclose(fp))
+		  {
+		    papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
+				   "Error writing into file %s: %s",
+				   stagedpath, strerror(errno));
+		    // Report error
+		    snprintf(strbuf, sizeof(strbuf),
+			     "%s: Cannot write file - %s",
+			     filename, strerror(errno));
+		    cupsArrayAdd(rejected_report, strdup(strbuf));
+		    // Stop here, the incomplete PPD gets deleted with the
+		    // other staged files
+		    status = "Error uploading PPD file(s), uploading stopped.";
+		    error = true;
+		    fp = NULL;
+		    break;
+		  }
 		  fp = NULL;
 		}
 	      }
