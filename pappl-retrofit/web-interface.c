@@ -25,6 +25,7 @@
 #include <cups/cups.h>
 #include <pappl-retrofit/libcups2-private.h>
 #include <ctype.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -1051,20 +1052,33 @@ _prSystemWebAddPPD(
 		  error = true;
 		  break;
 		}
-		if ((fp = fopen(stagedpath, "w+")) == NULL)
 		{
-		  papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
-				 "Unable to create file: %s",
-				 strerror(errno));
-		  // Report error
-		  snprintf(strbuf, sizeof(strbuf),
-			   "%s: Cannot create file - %s",
-			   filename, strerror(errno));
-		  cupsArrayAdd(rejected_report, strdup(strbuf));
-		  // Stop here
-		  status = "Error uploading PPD file(s), uploading stopped.";
-		  error = true;
-		  break;
+		  int fd = open(stagedpath,
+				O_RDWR | O_CREAT | O_TRUNC | O_NOFOLLOW,
+				S_IRUSR | S_IWUSR);
+		  fp = fd >= 0 ? fdopen(fd, "w+") : NULL;
+		  if (fp == NULL)
+		  {
+		    int saved_errno = errno;
+		    if (fd >= 0)
+		    {
+		      close(fd);
+		      unlink(stagedpath);
+		    }
+		    errno = saved_errno;
+		    papplLogClient(client, PAPPL_LOGLEVEL_ERROR,
+				   "Unable to create file: %s",
+				   strerror(errno));
+		    // Report error
+		    snprintf(strbuf, sizeof(strbuf),
+			     "%s: Cannot create file - %s",
+			     filename, strerror(errno));
+		    cupsArrayAdd(rejected_report, strdup(strbuf));
+		    // Stop here
+		    status = "Error uploading PPD file(s), uploading stopped.";
+		    error = true;
+		    break;
+		  }
 		}
 		if (!cupsArrayFind(staged_files, filename))
 		  cupsArrayAdd(staged_files, strdup(filename));
