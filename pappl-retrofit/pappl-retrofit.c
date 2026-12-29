@@ -3421,7 +3421,10 @@ _prPollDeviceOptionDefaults(
     // Start backend if not yet done so (first access is not by PAPPL device
     // API function)
     if (!device_data->backend_pid && !_prCUPSDevLaunchBackend(device))
+    {
+      papplPrinterCloseDevice(printer);
       return (0);
+    }
 
     // See if the backend supports bidirectional I/O...
     datalen = 1;
@@ -3433,6 +3436,7 @@ _prPollDeviceOptionDefaults(
       papplLogPrinter(printer, PAPPL_LOGLEVEL_DEBUG,
 		      "Unable to query defaults from printer - no "
 		      "bidirectional I/O available!");
+      papplPrinterCloseDevice(printer);
       return (0);
     }
   }
