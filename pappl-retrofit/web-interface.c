@@ -295,7 +295,7 @@ _prPrinterWebDeviceConfig(
 		polled_def_size = driver_data.media[k];
 	    }
 	  }
-	  else if (!strcasecmp(opt->name, pc->source_option)) // InputSlot
+	  else if (pc->source_option && !strcasecmp(opt->name, pc->source_option)) // InputSlot
 	  {
 	    for (j = 0, pwg_map = pc->sources; j < pc->num_sources;
 		 j ++, pwg_map ++)
@@ -339,13 +339,13 @@ _prPrinterWebDeviceConfig(
 		driver_data.bin_default = k;
 	    }
 	  }
-	  else if (!strcasecmp(opt->name, pc->sides_option)) // Duplex
+	  else if (pc->sides_option && !strcasecmp(opt->name, pc->sides_option)) // Duplex
 	  {
-	    if (!strcasecmp(opt->value, pc->sides_1sided))
+	    if (pc->sides_1sided && !strcasecmp(opt->value, pc->sides_1sided))
 	      driver_data.sides_default = PAPPL_SIDES_ONE_SIDED;
-	    else if (!strcasecmp(opt->value, pc->sides_2sided_long))
+	    else if (pc->sides_2sided_long && !strcasecmp(opt->value, pc->sides_2sided_long))
 	      driver_data.sides_default = PAPPL_SIDES_TWO_SIDED_LONG_EDGE;
-	    else if (!strcasecmp(opt->value, pc->sides_2sided_short))
+	    else if (pc->sides_2sided_short && !strcasecmp(opt->value, pc->sides_2sided_short))
 	      driver_data.sides_default = PAPPL_SIDES_TWO_SIDED_SHORT_EDGE;
 	  }
 	  else if (strcasecmp(opt->name, "PageRegion"))
