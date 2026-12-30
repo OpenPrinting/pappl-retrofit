@@ -283,7 +283,10 @@ _prGetFileContentType(pappl_job_t *job)
   
   found = NULL;
   content_type = PAPPL_CONTENT_AUTO;
-  informat = papplJobGetDocumentFormat(job, 1);
+  // PAPPL 2.x does not create a document for streamed Raster jobs, so we get
+  // no format for them
+  if ((informat = papplJobGetDocumentFormat(job, 1)) == NULL)
+    return (content_type);
   if (!strcmp(informat, "image/jpeg"))            // Photos
     content_type = PAPPL_CONTENT_PHOTO;
   else if (!strcmp(informat, "image/png"))        // Screen shots
@@ -1460,10 +1463,15 @@ _prOneBitDitherOnDraft(
     pappl_pr_options_t *options) // I/O - Job options
 {
   pappl_pr_driver_data_t driver_data;
+  const char *informat;
 
 
-  if (!strcmp(papplJobGetDocumentFormat(job, 1), "image/urf") ||
-      !strcmp(papplJobGetDocumentFormat(job, 1), "image/pwg-raster"))
+  // PAPPL 2.x does not create a document for streamed Raster jobs, so we get
+  // no format for them
+  informat = papplJobGetDocumentFormat(job, 1);
+  if (informat == NULL ||
+      !strcmp(informat, "image/urf") ||
+      !strcmp(informat, "image/pwg-raster"))
   {
     papplLogJob(job, PAPPL_LOGLEVEL_DEBUG,
 		"Not changing Raster input color depth on PWG/Apple Raster input");
@@ -1484,8 +1492,8 @@ _prOneBitDitherOnDraft(
     papplLogJob(job, PAPPL_LOGLEVEL_DEBUG,
 		"Monochrome draft quality job -> 1-bit dithering for speed-up");
     if (options->print_content_optimize == PAPPL_CONTENT_PHOTO ||
-	!strcmp(papplJobGetDocumentFormat(job, 1), "image/jpeg") ||
-	!strcmp(papplJobGetDocumentFormat(job, 1), "image/png"))
+	!strcmp(informat, "image/jpeg") ||
+	!strcmp(informat, "image/png"))
     {
       memcpy(options->dither, driver_data.pdither, sizeof(options->dither));
       papplLogJob(job, PAPPL_LOGLEVEL_DEBUG,
