@@ -89,10 +89,12 @@ TESTS = \
 	test_devid_match \
 	test_public_api_abi \
 	test_ppd_path.sh \
-	test_installable_form.sh
+	test_installable_form.sh \
+	test_multipart_csrf.sh
 EXTRA_DIST += \
 	test_ppd_path.sh \
-	test_installable_form.sh
+	test_installable_form.sh \
+	test_multipart_csrf.sh
 
 test_backend_parse_SOURCES = pappl-retrofit/test_backend_parse.c
 test_backend_parse_LDADD = \
