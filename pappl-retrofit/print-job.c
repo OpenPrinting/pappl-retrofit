@@ -868,15 +868,19 @@ _prCreateJobData(pappl_job_t *job,
   // Collate (will only be used with PDF or PostScript input)
   if ((attr =
        papplJobGetAttribute(job,
-			    "multiple-document-handling")) != NULL)
+			    "multiple-document-handling")) != NULL &&
+      (val = ippGetString(attr, 0, NULL)) != NULL)
   {
-    papplLogJob(job, PAPPL_LOGLEVEL_DEBUG, "Adding option: Collate");
-    val = ippGetString(attr, 0, NULL);
+    choicestr = NULL;
     if (strstr(val, "uncollate"))
       choicestr = "False";
     else if (strstr(val, "collate"))
       choicestr = "True";
-    num_options = cupsAddOption("Collate", choicestr, num_options, &(options));
+    if (choicestr != NULL)
+    {
+      papplLogJob(job, PAPPL_LOGLEVEL_DEBUG, "Adding option: Collate");
+      num_options = cupsAddOption("Collate", choicestr, num_options, &(options));
+    }
   }
 
   // Reset marked options in the PPD to defaults, to put options we do not
