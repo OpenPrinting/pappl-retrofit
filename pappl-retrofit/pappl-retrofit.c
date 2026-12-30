@@ -1247,6 +1247,86 @@ _prPrintFileCB(pappl_job_t        *job,
 
   return (prPrintFile(job, options, device));
 }
+
+
+//
+// '_prJobUsesFilter()' - Check whether a job is printed by _prFilter(), and
+//                        not via the raster callbacks.  Streamed Raster jobs
+//                        have no document and so no format.
+//
+
+static bool                                    // O - `true` if _prFilter()
+                                               //     prints the job
+_prJobUsesFilter(pappl_job_t *job,             // I - Job
+		 pr_printer_app_global_data_t *global_data) // I - Global data
+{
+  bool ret = false;
+  const char *format = papplJobGetDocumentFormat(job, 1);
+  cups_array_t *conversions;
+  pr_spooling_conversion_t *conversion;
+
+  if (format == NULL)
+    return (false);
+
+  // Looking up elements changes the array's current position, so use a copy
+  // to not disturb jobs which other printers process at the same time
+  conversions = cupsArrayDup(global_data->config->spooling_conversions);
+  for (conversion = (pr_spooling_conversion_t *)cupsArrayGetFirst(conversions);
+       conversion && !ret;
+       conversion = (pr_spooling_conversion_t *)cupsArrayGetNext(conversions))
+    ret = (strcmp(conversion->srctype, format) == 0);
+  cupsArrayDelete(conversions);
+
+  return (ret);
+}
+
+
+//
+// '_prRasterStartJobCB()' - PAPPL 2.x calls the raster start and end job
+//                           callbacks for all jobs, PAPPL 1.4.x only for jobs
+//                           which are printed via the raster callbacks.  Do
+//                           not start a second filter chain and backend for
+//                           the jobs which _prFilter() prints on its own.
+//
+
+static bool                                    // O - `true` on success
+_prRasterStartJobCB(pappl_job_t        *job,     // I - Job
+		    pappl_pr_options_t *options, // I - Job options
+		    pappl_device_t     *device)  // I - Device
+{
+  pappl_pr_driver_data_t driver_data;
+  pr_driver_extension_t  *extension;
+
+  papplPrinterGetDriverData(papplJobGetPrinter(job), &driver_data);
+  extension = (pr_driver_extension_t *)driver_data.extension;
+
+  if (_prJobUsesFilter(job, extension->global_data))
+    return (true);
+
+  return ((extension->stream_format->rstartjob_cb)(job, options, device));
+}
+
+
+//
+// '_prRasterEndJobCB()' - End a raster job, see _prRasterStartJobCB().
+//
+
+static bool                                    // O - `true` on success
+_prRasterEndJobCB(pappl_job_t        *job,     // I - Job
+		  pappl_pr_options_t *options, // I - Job options
+		  pappl_device_t     *device)  // I - Device
+{
+  pappl_pr_driver_data_t driver_data;
+  pr_driver_extension_t  *extension;
+
+  papplPrinterGetDriverData(papplJobGetPrinter(job), &driver_data);
+  extension = (pr_driver_extension_t *)driver_data.extension;
+
+  if (_prJobUsesFilter(job, extension->global_data))
+    return (true);
+
+  return ((extension->stream_format->rendjob_cb)(job, options, device));
+}
 #  endif // !HAVE_PAPPL1
 
 
@@ -1688,9 +1768,14 @@ _prDriverSetup(
 
     extension->stream_filter = ptr;
     extension->stream_format = stream_format;
+#  ifdef HAVE_PAPPL1
     driver_data->rendjob_cb    = stream_format->rendjob_cb;
-    driver_data->rendpage_cb   = stream_format->rendpage_cb;
     driver_data->rstartjob_cb  = stream_format->rstartjob_cb;
+#  else
+    driver_data->rendjob_cb    = _prRasterEndJobCB;
+    driver_data->rstartjob_cb  = _prRasterStartJobCB;
+#  endif
+    driver_data->rendpage_cb   = stream_format->rendpage_cb;
     driver_data->rstartpage_cb = stream_format->rstartpage_cb;
     driver_data->rwriteline_cb = stream_format->rwriteline_cb;
 
@@ -4583,6 +4668,11 @@ _prFilterCB(pappl_job_t         *job,
 {
   (void)doc_number;
   (void)options;
+
+  // PAPPL 2.x calls us once for each collated copy, but _prFilter() already
+  // prints all copies in the first call
+  if (papplJobGetCopiesCompleted(job) > 0)
+    return (true);
 
   return (_prFilter(job, device, data));
 }

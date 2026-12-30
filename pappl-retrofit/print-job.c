@@ -951,6 +951,11 @@ _prCreateJobData(pappl_job_t *job,
   filter_data->job_user = strdup(papplJobGetUsername(job));
   filter_data->job_title = strdup(papplJobGetName(job));
   filter_data->copies = job_options->copies;
+#ifndef HAVE_PAPPL1
+  // PAPPL 2.x has the number of uncollated copies in the raster header
+  if (job_options->handling == PAPPL_HANDLING_UNCOLLATED_COPIES)
+    filter_data->copies = (int)job_options->header.NumCopies;
+#endif // !HAVE_PAPPL1
   filter_data->job_attrs = NULL;     // We use PPD/filter options
   filter_data->printer_attrs = NULL; // We use the printer's PPD file
   filter_data->num_options = num_options;
