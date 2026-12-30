@@ -295,7 +295,7 @@ _prPrinterWebDeviceConfig(
 		polled_def_size = driver_data.media[k];
 	    }
 	  }
-	  else if (!strcasecmp(opt->name, pc->source_option)) // InputSlot
+	  else if (pc->source_option && !strcasecmp(opt->name, pc->source_option)) // InputSlot
 	  {
 	    for (j = 0, pwg_map = pc->sources; j < pc->num_sources;
 		 j ++, pwg_map ++)
@@ -339,13 +339,13 @@ _prPrinterWebDeviceConfig(
 		driver_data.bin_default = k;
 	    }
 	  }
-	  else if (!strcasecmp(opt->name, pc->sides_option)) // Duplex
+	  else if (pc->sides_option && !strcasecmp(opt->name, pc->sides_option)) // Duplex
 	  {
-	    if (!strcasecmp(opt->value, pc->sides_1sided))
+	    if (pc->sides_1sided && !strcasecmp(opt->value, pc->sides_1sided))
 	      driver_data.sides_default = PAPPL_SIDES_ONE_SIDED;
-	    else if (!strcasecmp(opt->value, pc->sides_2sided_long))
+	    else if (pc->sides_2sided_long && !strcasecmp(opt->value, pc->sides_2sided_long))
 	      driver_data.sides_default = PAPPL_SIDES_TWO_SIDED_LONG_EDGE;
-	    else if (!strcasecmp(opt->value, pc->sides_2sided_short))
+	    else if (pc->sides_2sided_short && !strcasecmp(opt->value, pc->sides_2sided_short))
 	      driver_data.sides_default = PAPPL_SIDES_TWO_SIDED_SHORT_EDGE;
 	  }
 	  else if (strcasecmp(opt->name, "PageRegion"))
@@ -903,7 +903,7 @@ _prSystemWebAddPPD(
       name[0] = '\0';
       filename[0] = '\0';
 
-      for (bufinptr = buf, bufend = buf + sizeof(buf);
+      for (bufinptr = buf, bufend = buf + sizeof(buf) - 1;
 	   (bytes = httpRead(http, bufinptr,
 			      (size_t)(bufend - bufinptr))) > 0 ||
 	     bufinptr > buf;)
@@ -969,6 +969,11 @@ _prSystemWebAddPPD(
 	      // (it may straddle the next read). Searching now would make
 	      // "bend - bufreadptr" negative, which wraps to a huge size_t
 	      // and runs memchr() far out of bounds. Wait for more data.
+	      if (bytes <= 0)
+	      {
+		status = "Invalid form data.";
+		error = true;
+	      }
 	      break;
 	    }
 
@@ -1633,11 +1638,15 @@ _prSystemWebAddPPD(
 				   NULL, NULL, 0, NULL,
 				   (cups_afree_cb_t)free);
     while ((dent = cupsDirRead(dir)) != NULL)
+    {
+      size_t fnlen = strlen(dent->filename);
+
       if (!S_ISDIR(dent->fileinfo.st_mode) &&
 	  dent->filename[0] && dent->filename[0] != '.' &&
-	  (!strcasecmp(dent->filename + strlen(dent->filename) - 4, ".ppd") ||
-	   !strcasecmp(dent->filename + strlen(dent->filename) - 7, ".ppd.gz")))
+	  ((fnlen >= 4 && !strcasecmp(dent->filename + fnlen - 4, ".ppd")) ||
+	   (fnlen >= 7 && !strcasecmp(dent->filename + fnlen - 7, ".ppd.gz"))))
 	cupsArrayAdd(user_ppd_files, strdup(dent->filename));
+    }
 
     cupsDirClose(dir);
 
