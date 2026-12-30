@@ -2457,7 +2457,8 @@ _prDriverSetup(
     {
       tmp_col.source[0] = '\0';
       // Go through all media sources of the PPD file, to keep the order
-      if (!strcasecmp(pwg_map->pwg, driver_data->source[j]))
+      if (j < driver_data->num_source && driver_data->source[j] &&
+          !strcasecmp(pwg_map->pwg, driver_data->source[j]))
       {
 	// Current PPD media source is available (installed)
 	if (strcasecmp(pwg_map->pwg, driver_data->media_ready[j].source))
@@ -2471,7 +2472,8 @@ _prDriverSetup(
 	       k < PAPPL_MAX_SOURCE && driver_data->media_ready[k].source[0] &&
 		 strcasecmp(pwg_map->pwg, driver_data->media_ready[k].source);
 	       k ++);
-	  if (!strcasecmp(pwg_map->pwg, driver_data->media_ready[k].source))
+	  if (k < PAPPL_MAX_SOURCE &&
+	      !strcasecmp(pwg_map->pwg, driver_data->media_ready[k].source))
 	    // Found desired item in hidden "Undo" space beyond the actually
 	    // used media-col-ready items
 	    memcpy(&tmp_col, &(driver_data->media_ready[k]),
