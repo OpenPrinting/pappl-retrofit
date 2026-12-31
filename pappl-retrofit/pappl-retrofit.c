@@ -4246,9 +4246,12 @@ _prSetupDriverList(pr_printer_app_global_data_t *global_data)
 					NULL, &end_model, &drv_name);
 	  if (end_model)
 	  {
-	    ppd->record.make_and_model[end_model - buf2 - strlen(buf2) +
-				       strlen(ppd->record.make_and_model)] =
-	      '\0';
+	    ssize_t cut = (ssize_t)(end_model - buf2) -
+				  (ssize_t)strlen(buf2) +
+				  (ssize_t)strlen(ppd->record.make_and_model);
+		    if (cut >= 0 &&
+			(size_t)cut < sizeof(ppd->record.make_and_model))
+		      ppd->record.make_and_model[cut] = '\0';
 	    if (drv_name)
 	    {
 	      if (drv_name[0])
@@ -4488,11 +4491,13 @@ _prSetupDriverList(pr_printer_app_global_data_t *global_data)
 	       strcasecmp(drivers[k - 1].description,
 			  drivers[k].description) == 0))
 	  {
-	    // Remove the duplicate
-	    // We do not count the freeable memory here as in the end
-	    // we adjust the allocated memory anyway
-	    memmove(&drivers[k], &drivers[k + 1],
-		    (i - k) * sizeof(pappl_pr_driver_t));
+	    // Remove the duplicate and free its owned strings
+		    free((void *)drivers[k].name);
+		    free((void *)drivers[k].description);
+		    free((void *)drivers[k].device_id);
+		    free(drivers[k].extension);
+		    memmove(&drivers[k], &drivers[k + 1],
+			    (i - k) * sizeof(pappl_pr_driver_t));
 	    i --;
 	    papplLog(system, PAPPL_LOGLEVEL_DEBUG,
 		     "DUPLICATE REMOVED!");
@@ -4502,10 +4507,21 @@ _prSetupDriverList(pr_printer_app_global_data_t *global_data)
 	}
 	// Add memory for PPD with multiple product entries
 	num_drivers += j;
-	drivers = (pappl_pr_driver_t *)reallocarray(drivers,
-						    num_drivers +
-						    PPD_MAX_PROD,
-						    sizeof(pappl_pr_driver_t));
+	{
+		  pappl_pr_driver_t *tmp_drivers =
+		    (pappl_pr_driver_t *)reallocarray(drivers,
+						      num_drivers +
+						      PPD_MAX_PROD,
+						      sizeof(pappl_pr_driver_t));
+		  if (!tmp_drivers)
+		  {
+		    papplLog(system, PAPPL_LOGLEVEL_ERROR,
+			     "Unable to reallocate driver list");
+		    free(ppd);
+		    break;
+		  }
+		  drivers = tmp_drivers;
+		}
       }
       free(ppd);
     }
@@ -4522,8 +4538,14 @@ _prSetupDriverList(pr_printer_app_global_data_t *global_data)
     cupsArrayDelete(ppds);
 
     // Final adjustment of allocated memory
-    drivers = (pappl_pr_driver_t *)reallocarray(drivers, i,
-						sizeof(pappl_pr_driver_t));
+    if (i > 0)
+	    {
+	      pappl_pr_driver_t *tmp_drivers =
+		(pappl_pr_driver_t *)reallocarray(drivers, i,
+						  sizeof(pappl_pr_driver_t));
+	      if (tmp_drivers)
+		drivers = tmp_drivers;
+	    }
     num_drivers = i;
     papplLog(system, PAPPL_LOGLEVEL_DEBUG,
 	     "Created %d driver entries.", num_drivers);
