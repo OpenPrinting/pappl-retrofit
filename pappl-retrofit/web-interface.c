@@ -747,6 +747,8 @@ _prPrinterWebDeviceConfig(
 
   papplClientHTMLPrinterFooter(client);
 
+  pthread_mutex_unlock(&extension->ppd_mutex);
+
   // Clean up
   ippDelete(driver_attrs);
   if (num_options)

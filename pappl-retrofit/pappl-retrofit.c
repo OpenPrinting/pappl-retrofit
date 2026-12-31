@@ -3221,6 +3221,9 @@ _prDriverSetup(
     }
   }
 
+  if (update)
+    pthread_mutex_unlock(&extension->ppd_mutex);
+
   return (true);
 }
 
