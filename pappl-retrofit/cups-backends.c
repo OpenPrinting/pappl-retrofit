@@ -676,11 +676,17 @@ _prCUPSDevList(pappl_device_cb_t cb,
       // Prepare parameters of ppdFilterExternalCUPS() filter function call
       // for running the CUPS backend in discovery mode (without arguments)
       memset(&backend_params, 0, sizeof(backend_params));
-      backend_params.filter = strdup(buf);
+      backend_params.filter = buf;
       backend_params.exec_mode = 2; // Run backend in discovery mode, w/o args
 
       // Fill in the backend information...
-      backend->name    = strdup(dent->filename);
+      if ((backend->name = strdup(dent->filename)) == NULL)
+      {
+	_prCUPSDevLog(&devlog_data, PAPPL_LOGLEVEL_ERROR,
+		      "Ran out of memory starting backend '%s'",
+		      dent->filename);
+	continue;
+      }
       backend->status  = 0;
       backend->count   = 0;
       backend->bytes   = 0;
@@ -699,11 +705,13 @@ _prCUPSDevList(pappl_device_cb_t cb,
 				    &(backend->pid));
       if (nullfd >= 0)
 	close(nullfd);
-      if (backend->pipe == 0)
+      if (backend->pipe < 0)
       {
 	_prCUPSDevLog(&devlog_data, PAPPL_LOGLEVEL_ERROR,
 		      "Unable to execute '%s' - %s\n",
 		      backend_params.filter, strerror(errno));
+	free(backend->name);
+	backend->name = NULL;
 	continue;
       }
 
@@ -718,6 +726,8 @@ _prCUPSDevList(pappl_device_cb_t cb,
 		      "Unable to set output pipe of '%s' to non-blocking- %s\n",
 		      backend_params.filter, strerror(errno));
 	cfFilterPClose(backend->pipe, backend->pid, &filter_data);
+	free(backend->name);
+	backend->name = NULL;
 	continue;
       }
 
