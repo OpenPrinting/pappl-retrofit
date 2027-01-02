@@ -1393,7 +1393,7 @@ _prJobLog(void *data,
   // let the main process log for them
   if (_prChildLogInChild())
   {
-    _prChildLogSend(papplJobGetID(job), level, buf);
+    _prChildLogSend(job, papplJobGetID(job), level, buf);
     return;
   }
 

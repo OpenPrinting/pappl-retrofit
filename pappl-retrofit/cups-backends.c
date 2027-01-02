@@ -102,7 +102,7 @@ _prCUPSDevLog(void *data,
       memcpy(buffer, "Control message: ", 17);
       level = CF_LOGLEVEL_DEBUG;
     }
-    _prChildLogSend(0, level, buffer);
+    _prChildLogSend(NULL, 0, level, buffer);
     return;
   }
 
