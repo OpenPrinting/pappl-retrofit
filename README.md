@@ -210,6 +210,11 @@ or 2.x or newer for libcups 3.x,
 or newer, and [libppd](https://github.com/OpenPrinting/libppd) 2.x
 or newer.
 
+If [SANE](http://www.sane-project.org/) (`sane-backends`) is
+installed, the library also gets internal SANE scanning helpers,
+for use once PAPPL gets a scanner API. Use `./configure
+--without-sane` to leave them out, or `--with-sane` to require them.
+
 With this installed, you do the usual
 ```
 ./configure

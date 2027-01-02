@@ -51,7 +51,8 @@ libpappl_retrofit_la_LIBADD = \
 	$(CUPS_LIBS) \
 	$(CUPSFILTERS_LIBS) \
 	$(PPD_LIBS) \
-	$(PAPPL_LIBS)
+	$(PAPPL_LIBS) \
+	$(SANE_LIBS)
 libpappl_retrofit_la_CFLAGS = \
 	$(CUPS_CFLAGS) \
 	$(CUPSFILTERS_CFLAGS) \
@@ -60,6 +61,15 @@ libpappl_retrofit_la_CFLAGS = \
 libpappl_retrofit_la_LDFLAGS = \
 	-no-undefined \
 	-version-info 1
+
+# SANE scanning helpers (only with SANE, see --with-sane)
+if HAVE_SANE
+libpappl_retrofit_la_SOURCES += \
+	pappl-retrofit/pappl-sane.c \
+	pappl-retrofit/pappl-sane-private.h
+libpappl_retrofit_la_CFLAGS += \
+	$(SANE_CFLAGS)
+endif
 
 EXTRA_DIST += \
 	$(pkgpappl_retrofitinclude_DATA)
