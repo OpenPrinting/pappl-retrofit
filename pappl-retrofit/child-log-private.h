@@ -48,7 +48,8 @@ typedef void (*pr_child_log_cb_t)(pappl_system_t *system, pappl_job_t *job,
 //
 
 extern bool	_prChildLogInChild(void);
-extern bool	_prChildLogSend(int job_id, int level, const char *message);
+extern bool	_prChildLogSend(pappl_job_t *job, int job_id, int level,
+				const char *message);
 extern bool	_prChildLogStart(pappl_system_t *system, pr_child_log_cb_t cb);
 
 

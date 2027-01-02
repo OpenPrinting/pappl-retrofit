@@ -42,6 +42,7 @@
 
 typedef struct pr_child_log_hdr_s	// Header of a relayed message
 {
+  pappl_job_t	*job;			// Job or `NULL`, only to compare with
   int32_t	job_id;			// Job ID or 0
   int32_t	level;			// cf_loglevel_t
   uint32_t	length;			// Message length (no nul)
@@ -70,7 +71,7 @@ static pr_child_log_cb_t pr_child_log_cb = NULL;
 // Local functions...
 //
 
-static pappl_job_t	*pr_child_log_find_job(int job_id);
+static pappl_job_t	*pr_child_log_find_job(pappl_job_t *job, int job_id);
 static void		pr_child_log_job_cb(pappl_printer_t *printer,
 					    void *data);
 static bool		pr_child_log_read(void *buffer, size_t length);
@@ -95,7 +96,8 @@ _prChildLogInChild(void)
 //
 
 bool					// O - `true` on success
-_prChildLogSend(int        job_id,	// I - Job ID or 0
+_prChildLogSend(pappl_job_t *job,	// I - Job or `NULL`
+		int        job_id,	// I - Job ID or 0
 		int        level,	// I - cf_loglevel_t
 		const char *message)	// I - Message
 {
@@ -111,6 +113,7 @@ _prChildLogSend(int        job_id,	// I - Job ID or 0
   if ((length = strlen(message)) > PR_CHILD_LOG_MAX)
     length = PR_CHILD_LOG_MAX;
 
+  hdr.job    = job;
   hdr.job_id = job_id;
   hdr.level  = level;
   hdr.length = (uint32_t)length;
@@ -169,19 +172,26 @@ _prChildLogStart(pappl_system_t    *system,	// I - System
 
 
 //
-// 'pr_child_log_find_job()' - Find a job by its system-wide ID.
+// 'pr_child_log_find_job()' - Find the job a message belongs to.
+//
+// PAPPL counts the jobs of each printer separately, so a job of another
+// printer can have the same ID.  A child has the job at the same address
+// as the main process, but the job can be deleted by now, so make sure
+// that a printer still has it.
 //
 
 typedef struct pr_child_log_find_s	// Job search
 {
+  pappl_job_t	*wanted;		// Job in the child
   int		job_id;			// Job ID
   pappl_job_t	*job;			// Job found
 } pr_child_log_find_t;
 
 static pappl_job_t *			// O - Job or `NULL`
-pr_child_log_find_job(int job_id)	// I - Job ID
+pr_child_log_find_job(pappl_job_t *job,	// I - Job in the child
+		      int         job_id)	// I - Job ID
 {
-  pr_child_log_find_t	find = { job_id, NULL };
+  pr_child_log_find_t	find = { job, job_id, NULL };
 
 
   if (job_id > 0)
@@ -204,8 +214,9 @@ pr_child_log_job_cb(
   pr_child_log_find_t *find = (pr_child_log_find_t *)data;
 
 
-  if (!find->job)
-    find->job = papplPrinterFindJob(printer, find->job_id);
+  if (!find->job &&
+      papplPrinterFindJob(printer, find->job_id) == find->wanted)
+    find->job = find->wanted;
 }
 
 
@@ -262,7 +273,8 @@ pr_child_log_thread(void *data)		// I - Unused
 
     message[hdr.length] = '\0';
 
-    (*pr_child_log_cb)(pr_child_log_system, pr_child_log_find_job(hdr.job_id),
+    (*pr_child_log_cb)(pr_child_log_system,
+		       pr_child_log_find_job(hdr.job, hdr.job_id),
 		       hdr.job_id, hdr.level, message);
   }
 

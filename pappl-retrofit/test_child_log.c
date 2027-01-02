@@ -27,7 +27,30 @@
 static pthread_mutex_t	lock = PTHREAD_MUTEX_INITIALIZER;
 static int		received = 0,	// Messages received
 			bad = 0,	// Garbled messages
+			found = 0,	// Messages with the right job
 			long_len = -1;	// Length of the oversized message
+static char		printers[2],	// Two printers and the job 998 of each,
+			jobs[3];	// the last job is deleted
+
+
+//
+// Replacements for the PAPPL functions which the relay uses to find a job
+//
+
+void
+papplSystemIteratePrinters(pappl_system_t *system, pappl_printer_cb_t cb,
+			   void *data)
+{
+  (void)system;
+  (cb)((pappl_printer_t *)&printers[0], data);
+  (cb)((pappl_printer_t *)&printers[1], data);
+}
+
+pappl_job_t *
+papplPrinterFindJob(pappl_printer_t *printer, int job_id)
+{
+  return (job_id == 998 ? (pappl_job_t *)&jobs[(char *)printer - printers] : NULL);
+}
 
 
 //
@@ -51,6 +74,14 @@ log_cb(pappl_system_t *system,
 
   if (job_id == 999)
     long_len = (int)strlen(message);
+  else if (job_id == 998)
+  {
+    // "level" is the index of the job which the child has
+    if (job == (level < 2 ? (pappl_job_t *)&jobs[level] : NULL))
+      found ++;
+    else
+      bad ++;
+  }
   else if (job || level != 1 ||
 	   sscanf(message, "child %d message %d %31s", &child, &num,
 		  tail) != 3 ||
@@ -107,7 +138,7 @@ main(void)
       for (j = 0; j < NUM_MESSAGES; j ++)
       {
 	snprintf(message, sizeof(message), "child %d message %d end", i, j);
-	if (!_prChildLogSend(i, 1, message))
+	if (!_prChildLogSend(NULL, i, 1, message))
 	  _exit(3);
       }
 
@@ -118,9 +149,13 @@ main(void)
 	  _exit(5);
 	memset(longmsg, 'x', 3 * PIPE_BUF - 1);
 	longmsg[3 * PIPE_BUF - 1] = '\0';
-	if (!_prChildLogSend(999, 1, longmsg))
+	if (!_prChildLogSend(NULL, 999, 1, longmsg))
 	  _exit(4);
 	free(longmsg);
+
+	for (j = 0; j < 3; j ++)
+	  if (!_prChildLogSend((pappl_job_t *)&jobs[j], 998, j, "job"))
+	    _exit(6);
       }
 
       _exit(0);
@@ -145,10 +180,10 @@ main(void)
   for (end = time(NULL) + 10; time(NULL) < end;)
   {
     pthread_mutex_lock(&lock);
-    i = received + bad + (long_len >= 0);
+    i = received + bad + found + (long_len >= 0);
     pthread_mutex_unlock(&lock);
 
-    if (i >= NUM_CHILDREN * NUM_MESSAGES + 1)
+    if (i >= NUM_CHILDREN * NUM_MESSAGES + 4)
       break;
 
     usleep(10000);
@@ -159,6 +194,11 @@ main(void)
 	 received == NUM_CHILDREN * NUM_MESSAGES && !bad ? "PASS" : "FAIL",
 	 received, NUM_CHILDREN * NUM_MESSAGES, bad);
   if (received != NUM_CHILDREN * NUM_MESSAGES || bad)
+    ret = 1;
+
+  printf("%s %d/3 messages with the right job\n", found == 3 ? "PASS" : "FAIL",
+	 found);
+  if (found != 3)
     ret = 1;
 
   if (long_len <= 0 || long_len >= PIPE_BUF)
