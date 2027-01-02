@@ -71,6 +71,7 @@ typedef struct ipp_name_lookup_s        // Entry for PPD/IPP option name
 typedef struct pr_driver_extension_s	// Driver data extension
 {
   ppd_file_t *ppd;                      // PPD file loaded from collection
+  pthread_mutex_t ppd_mutex;            // Protects ppd and inst_options
   const char *vendor_ppd_options[PAPPL_MAX_VENDOR]; // Names of the PPD options
                                         // represented as vendor options;
   cups_array_t *ipp_name_lookup;        // Look-up table for the IPP names

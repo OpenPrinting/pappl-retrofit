@@ -818,6 +818,7 @@ _prDriverDelete(
     unlink(extension->temp_ppd_name);
     free(extension->temp_ppd_name);
   }
+  pthread_mutex_destroy(&extension->ppd_mutex);
   free(extension);
 }
 
@@ -1591,6 +1592,7 @@ _prDriverSetup(
     }
     extension = (pr_driver_extension_t *)driver_data->extension;
     extension->ppd                  = ppd;
+    pthread_mutex_init(&extension->ppd_mutex, NULL);
     extension->ipp_name_lookup      = NULL;
     extension->human_strings        = NULL;
     extension->human_strings_resource = NULL;
@@ -1750,6 +1752,7 @@ _prDriverSetup(
       ppdCacheDestroy(extension->ppd->cache);
       extension->ppd->cache = NULL;
       ppdClose(extension->ppd);
+      pthread_mutex_destroy(&extension->ppd_mutex);
       free(extension);
       return (false);
     }
@@ -1787,6 +1790,7 @@ _prDriverSetup(
     papplLog(system, PAPPL_LOGLEVEL_DEBUG,
 	     "Updating driver data for %s", driver_data->make_and_model);
     extension = (pr_driver_extension_t *)driver_data->extension;
+    pthread_mutex_lock(&extension->ppd_mutex);
     ppd = extension->ppd;
     pc = ppd->cache;
     extension->updated = true;
@@ -2345,6 +2349,8 @@ _prDriverSetup(
     papplLog(system, PAPPL_LOGLEVEL_ERROR,
 	     "PPD does not have a \"PageSize\" option or the option is "
 	     "missing PostScript/PJL code for selecting the page size.");
+    if (update)
+      pthread_mutex_unlock(&extension->ppd_mutex);
     _prDriverDelete(NULL, driver_data);
     return (false);
   }
@@ -3306,6 +3312,9 @@ _prDriverSetup(
     }
   }
 
+  if (update)
+    pthread_mutex_unlock(&extension->ppd_mutex);
+
   return (true);
 }
 
@@ -4020,6 +4029,7 @@ _prPrinterUpdateForInstallableOptions(
   if (!extension->updated)
   {
     // Update the installable accessory settings in the driver data
+    pthread_mutex_lock(&extension->ppd_mutex);
     if (extension->inst_options)
     {
       cupsFreeOptions(extension->num_inst_options, extension->inst_options);
@@ -4029,6 +4039,7 @@ _prPrinterUpdateForInstallableOptions(
 						   &extension->inst_options);
     ppdMarkOptions(extension->ppd,
 		   extension->num_inst_options, extension->inst_options);
+    pthread_mutex_unlock(&extension->ppd_mutex);
 
     // Get a copy of the driver IPP attributes to save the vendor option
     // settings
