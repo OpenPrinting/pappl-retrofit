@@ -72,6 +72,7 @@ _prPrinterWebDeviceConfig(
   driver_attrs = papplPrinterGetDriverAttributes(printer);
   extension = (pr_driver_extension_t *)driver_data.extension;
   global_data = extension->global_data;
+  pthread_mutex_lock(&extension->ppd_mutex);
   ppd = extension->ppd;
   pc = ppd->cache;
 
@@ -199,7 +200,9 @@ _prPrinterWebDeviceConfig(
       // sense with the current installable accessory configuration
       papplLogPrinter(printer, PAPPL_LOGLEVEL_DEBUG,
 		      "\"Installable Options\" marked in PPD: %s", buf);
+      pthread_mutex_unlock(&extension->ppd_mutex);
       _prPrinterUpdateForInstallableOptions(printer, driver_data, buf);
+      pthread_mutex_lock(&extension->ppd_mutex);
 
       // Save the changes
       papplSystemSaveState(system, global_data->state_file);
@@ -236,7 +239,9 @@ _prPrinterWebDeviceConfig(
 	// sense with the current installable accessory configuration
 	papplLogPrinter(printer, PAPPL_LOGLEVEL_DEBUG,
 			"\"Installable Options\" marked in PPD: %s", buf);
+	pthread_mutex_unlock(&extension->ppd_mutex);
 	_prPrinterUpdateForInstallableOptions(printer, driver_data, buf);
+	pthread_mutex_lock(&extension->ppd_mutex);
 
 	// Save the changes
 	papplSystemSaveState(system, global_data->state_file);
